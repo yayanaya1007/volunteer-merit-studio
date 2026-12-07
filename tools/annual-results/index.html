@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142f42">
+  <title>연간 추진결과표 작성</title>
+  <meta name="description" content="운영현황 엑셀과 집행장부, 활동사진으로 연간 추진결과보고서와 추진내역을 작성합니다.">
+  <link rel="stylesheet" href="styles.css?v=20261207-2">
+  <script defer src="../../vendor/xlsx.full.min.js"></script>
+  <script defer src="../../vendor/jszip.min.js"></script>
+  <script defer src="app.js?v=20261207-2"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">결</span><span><b>연간 추진결과표 작성</b><small>운영현황 · 추진내역 · 활동사진</small></span></div>
+    <nav><a href="../budget-supervision/">지도점검표 작성</a><span class="privacy">● 파일은 이 기기에서만 처리됩니다</span></nav>
+  </header>
+  <main>
+    <section class="hero"><p class="eyebrow">한 해의 활동을 한눈에</p><h1>엑셀을 올리고<br>연간 결과를 만드세요</h1><p>운영현황에서 활동일·장소·프로그램·인원을 읽습니다. 집행장부를 올리면 예산과 집행액도 대조합니다. 사진은 활동별로 골라 넣을 수 있습니다.</p><div class="steps"><span>① 엑셀 올리기</span><span>② 활동·사진 확인</span><span>③ 한글 파일 받기</span></div></section>
+
+    <section class="card" aria-labelledby="savedTitle"><div class="section-heading"><span class="number">↻</span><div><h2 id="savedTitle">저장한 작업</h2><p>이 기기에 저장한 엑셀·사진·수정 내용을 다시 엽니다.</p></div></div><div id="savedList" class="saved-list">저장한 작업을 확인하고 있습니다.</div><div id="inspectionWorks" class="inspection-works"></div></section>
+
+    <section class="card" aria-labelledby="uploadTitle"><div class="section-heading"><span class="number">01</span><div><h2 id="uploadTitle">파일을 선택하세요</h2><p>엑셀을 고치셨다면 새 파일을 다시 선택해 주세요.</p></div></div><div class="upload-grid">
+      <label class="dropzone">운영현황 엑셀 <small>활동일, 단체, 프로그램, 장소, 인원을 읽습니다.</small><input id="operationFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+      <label class="dropzone">집행장부 엑셀 <small>예산액과 총 집행액을 확인합니다. 선택 사항입니다.</small><input id="ledgerFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+      <label class="dropzone">지난해 운영현황 엑셀 <small>지난해와 비교할 때만 선택합니다.</small><input id="priorFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+    </div><div class="options"><label>보고 연도 <input id="reportYear" type="number" min="2000" max="2100" value="2026"></label><label>사업명 <input id="programName" value="전문봉사단"></label></div><p id="status" class="status" role="status">운영현황 엑셀을 선택해 주세요.</p></section>
+
+    <section id="results" hidden>
+      <section class="card"><div class="section-heading"><span class="number">02</span><div><h2>연간 실적 확인</h2><p>같은 단체의 같은 프로그램을 모았습니다. 활동일은 운영현황을 기준으로 합니다.</p></div></div><div id="metrics" class="metrics"></div><div id="warnings"></div><div id="activityTable" class="table-scroll"></div></section>
+      <section class="card"><div class="section-heading"><span class="number">03</span><div><h2>활동별 사진</h2><p>사진은 원하는 활동에 직접 고릅니다. 교육활동이 없으면 해당 항목도 만들지 않습니다.</p></div></div><div id="photoGroups" class="photo-groups"></div></section>
+      <section class="card"><div class="section-heading"><span class="number">04</span><div><h2>보고서 문장</h2><p>숫자로 확인되는 성과만 초안에 적습니다. 판단이 필요한 내용은 직접 고쳐 주세요.</p></div></div><div class="text-fields"><label>사업의 목표<textarea id="goal" rows="3"></textarea></label><label>성과<textarea id="achievement" rows="4"></textarea></label><label>아쉬웠던 점<textarea id="challenge" rows="3"></textarea></label><label>발전방향<textarea id="future" rows="3"></textarea></label></div></section>
+      <section class="card actions"><div class="section-heading"><span class="number">05</span><div><h2>저장하고 내려받기</h2><p>결과보고서와 운영 추진내역을 각각 한글 파일로 받습니다.</p></div></div><div class="action-row"><label>작업 이름 <input id="workName" placeholder="예: 2026 전문봉사단 추진결과"></label><button id="saveButton" type="button">현재 작업 저장</button><button id="reportDownload" type="button" class="primary">결과보고서 HWPX 다운로드</button><button id="detailDownload" type="button" class="primary">추진내역 HWPX 다운로드</button></div></section>
+    </section>
+    <footer>숫자와 활동 내용은 올린 파일에서만 읽습니다. 사진은 선택한 활동에만 넣습니다. 저장한 작업은 이 브라우저에 남습니다.</footer>
+  </main>
+</body>
+</html>
