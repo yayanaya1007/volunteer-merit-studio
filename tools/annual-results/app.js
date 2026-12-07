@@ -13,6 +13,26 @@
   const year = () => Number($('reportYear').value) || new Date().getFullYear();
   const status = (message, error = false) => { $('status').textContent = message; $('status').classList.toggle('error', error); };
   const fileInfo = (file) => `${file.name} · 수정 ${new Date(file.lastModified).toLocaleString('ko-KR')}`;
+  const spreadsheetFile = (file) => /\.(xls|xlsx|xlsm)$/i.test(file.name);
+  const photoFile = (file) => /\.(png|jpe?g|webp)$/i.test(file.name) || ['image/png', 'image/jpeg', 'image/webp'].includes(file.type);
+  function setupDropTarget(zone, accept, receive, invalidMessage) {
+    zone.addEventListener('dragenter', (event) => { if (!event.dataTransfer?.types.includes('Files')) return; event.preventDefault(); zone.classList.add('is-dragover'); });
+    zone.addEventListener('dragover', (event) => { if (!event.dataTransfer?.types.includes('Files')) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; zone.classList.add('is-dragover'); });
+    zone.addEventListener('dragleave', (event) => { if (!zone.contains(event.relatedTarget)) zone.classList.remove('is-dragover'); });
+    zone.addEventListener('drop', (event) => {
+      event.preventDefault(); zone.classList.remove('is-dragover');
+      const files = [...(event.dataTransfer?.files || [])];
+      if (!files.length) return;
+      if (!files.every(accept)) { status(invalidMessage, true); return; }
+      receive(files);
+    });
+  }
+  function renderFileLists() {
+    for (const id of ['operationFiles', 'ledgerFiles', 'priorFiles']) {
+      const list = document.querySelector(`[data-file-list="${id}"]`);
+      if (list) list.textContent = state[id].map((file) => file.name).join(' · ');
+    }
+  }
 
   function dateOf(value, selectedYear) {
     if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
@@ -199,12 +219,14 @@
     $('photoGroups').innerHTML = state.groups.map((g, i) => {
       const p = state.photoCards[g.key] || { files: [], title: `${g.group} · ${g.program}`, dates: [...new Set(g.rows.map((r) => dateLabel(r.date)))].join(' / '), description: g.program };
       state.photoCards[g.key] = p;
-      return `<article class="photo-card" data-photo-key="${esc(g.key)}"><h3>${esc(g.group)} · ${esc(g.program)}</h3><p class="subline">${g.rows.length}회 · ${esc(p.dates)}</p><label>사진 제목<input type="text" data-photo-field="title" value="${esc(p.title)}"></label><label>사진 설명<input type="text" data-photo-field="description" value="${esc(p.description)}"></label><label>활동 사진<input type="file" accept="image/png,image/jpeg,image/webp" multiple data-photo-file="${i}"></label><div class="thumbs">${p.files.map((file, j) => `<div class="thumb"><img src="${URL.createObjectURL(file)}" alt="선택한 활동 사진 ${j + 1}"><button type="button" data-remove-photo="${j}" aria-label="사진 ${j + 1} 제거">×</button></div>`).join('')}</div></article>`;
+      return `<article class="photo-card" data-photo-key="${esc(g.key)}"><h3>${esc(g.group)} · ${esc(g.program)}</h3><p class="subline">${g.rows.length}회 · ${esc(p.dates)}</p><label>사진 제목<input type="text" data-photo-field="title" value="${esc(p.title)}"></label><label>사진 설명<input type="text" data-photo-field="description" value="${esc(p.description)}"></label><label class="photo-dropzone">활동 사진<span class="drop-hint">사진을 여기에 끌어다 놓거나 클릭해서 선택</span><input type="file" accept="image/png,image/jpeg,image/webp" multiple data-photo-file="${i}"></label><div class="thumbs">${p.files.map((file, j) => `<div class="thumb"><img src="${URL.createObjectURL(file)}" alt="선택한 활동 사진 ${j + 1}"><button type="button" data-remove-photo="${j}" aria-label="사진 ${j + 1} 제거">×</button></div>`).join('')}</div></article>`;
     }).join('');
     $('photoGroups').querySelectorAll('.photo-card').forEach((card) => {
       const key = card.dataset.photoKey; const p = state.photoCards[key];
       card.querySelectorAll('[data-photo-field]').forEach((input) => input.addEventListener('input', () => { p[input.dataset.photoField] = input.value; }));
-      card.querySelector('[data-photo-file]').addEventListener('change', (event) => { p.files.push(...[...event.target.files].filter((f) => f.type.startsWith('image/'))); renderPhotos(); });
+      const addPhotos = (files) => { if (!files.every(photoFile)) { status('사진은 JPG, PNG, WEBP 파일만 넣어 주세요.', true); return; } p.files.push(...files); renderPhotos(); };
+      card.querySelector('[data-photo-file]').addEventListener('change', (event) => addPhotos([...event.target.files]));
+      setupDropTarget(card.querySelector('.photo-dropzone'), photoFile, addPhotos, '사진은 JPG, PNG, WEBP 파일만 넣어 주세요.');
       card.querySelectorAll('[data-remove-photo]').forEach((button) => button.addEventListener('click', () => { p.files.splice(Number(button.dataset.removePhoto), 1); renderPhotos(); }));
     });
   }
@@ -234,6 +256,7 @@
     try {
       const w = await stored('readonly', (s) => s.get(id)); if (!w) throw new Error('저장한 작업을 찾지 못했습니다.');
       state.workId = w.id; state.operationFiles = unpack(w.operationFiles); state.ledgerFiles = unpack(w.ledgerFiles); state.priorFiles = unpack(w.priorFiles);
+      renderFileLists();
       $('reportYear').value = w.year; $('programName').value = w.program; $('workName').value = w.name;
       await analyze();
       const edits = new Map((w.edits || []).map((e) => [e.id, e]));
@@ -258,13 +281,30 @@
       $('inspectionWorks').querySelectorAll('[data-import]').forEach((button) => button.addEventListener('click', () => {
         const w = works.find((x) => x.id === button.dataset.import); if (!w) return;
         state.operationFiles = unpack(w.operationFiles); state.ledgerFiles = unpack(w.ledgerFiles); state.priorFiles = []; state.workId = null;
+        renderFileLists();
         $('reportYear').value = Number(String(w.cutoffMonth || w.cutoff || '').match(/20\d{2}/)?.[0]) || 2026;
         $('workName').value = `${$('reportYear').value} ${$('programName').value} 추진결과`;
         analyze();
       }));
     } catch { /* The inspection app may have no saved projects on this browser. */ }
   }
-  ['operationFiles', 'ledgerFiles', 'priorFiles'].forEach((id) => $(id).addEventListener('change', (event) => { const hadRows = state.rows.length > 0; state[id] = [...event.target.files]; state.workId = null; if (id === 'operationFiles') { const names = state[id].map((f) => f.name).join(' '); $('programName').value = /가족봉사단/.test(names) && !/전문봉사단/.test(names) ? '가족봉사단' : /전문봉사단/.test(names) && !/가족봉사단/.test(names) ? '전문봉사단' : '봉사단'; } status(`${state[id].map(fileInfo).join(' · ')} 선택됨`); analyze({ retainText: hadRows, retainPhotos: hadRows }); }));
+  function applySpreadsheetFiles(id, files) {
+    if (!files.length) return;
+    if (!files.every(spreadsheetFile)) { status('엑셀 파일은 XLS, XLSX, XLSM 형식만 넣어 주세요.', true); return; }
+    const hadRows = state.rows.length > 0;
+    state[id] = files; state.workId = null;
+    if (id === 'operationFiles') {
+      const names = files.map((f) => f.name).join(' ');
+      $('programName').value = /가족봉사단/.test(names) && !/전문봉사단/.test(names) ? '가족봉사단' : /전문봉사단/.test(names) && !/가족봉사단/.test(names) ? '전문봉사단' : '봉사단';
+    }
+    renderFileLists();
+    status(`${files.map(fileInfo).join(' · ')} 선택됨`);
+    analyze({ retainText: hadRows, retainPhotos: hadRows });
+  }
+  for (const id of ['operationFiles', 'ledgerFiles', 'priorFiles']) {
+    $(id).addEventListener('change', (event) => { applySpreadsheetFiles(id, [...event.target.files]); event.target.value = ''; });
+    setupDropTarget(document.querySelector(`[data-dropzone="${id}"]`), spreadsheetFile, (files) => applySpreadsheetFiles(id, files), '엑셀 파일은 XLS, XLSX, XLSM 형식만 넣어 주세요.');
+  }
   $('reportYear').addEventListener('change', () => analyze({ retainText: true, retainPhotos: true }));
   $('saveButton').addEventListener('click', saveWork);
   $('reportDownload').addEventListener('click', () => downloadHwpx('report'));

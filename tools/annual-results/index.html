@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#142f42">
   <title>연간 추진결과표 작성</title>
   <meta name="description" content="운영현황 엑셀과 집행장부, 활동사진으로 연간 추진결과보고서와 추진내역을 작성합니다.">
-  <link rel="stylesheet" href="styles.css?v=20261207-2">
+  <link rel="stylesheet" href="styles.css?v=20261207-3">
   <script defer src="../../vendor/xlsx.full.min.js"></script>
   <script defer src="../../vendor/jszip.min.js"></script>
-  <script defer src="app.js?v=20261207-7"></script>
+  <script defer src="app.js?v=20261207-8"></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,10 +21,10 @@
 
     <section class="card" aria-labelledby="savedTitle"><div class="section-heading"><span class="number">↻</span><div><h2 id="savedTitle">저장한 작업</h2><p>이 기기에 저장한 엑셀·사진·수정 내용을 다시 엽니다.</p></div></div><div id="savedList" class="saved-list">저장한 작업을 확인하고 있습니다.</div><div id="inspectionWorks" class="inspection-works"></div></section>
 
-    <section class="card" aria-labelledby="uploadTitle"><div class="section-heading"><span class="number">01</span><div><h2 id="uploadTitle">파일을 선택하세요</h2><p>엑셀을 고치셨다면 새 파일을 다시 선택해 주세요.</p></div></div><div class="upload-grid">
-      <label class="dropzone">운영현황 엑셀 <small>활동일, 단체, 프로그램, 장소, 인원을 읽습니다.</small><input id="operationFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
-      <label class="dropzone">집행장부 엑셀 <small>예산액과 총 집행액을 확인합니다. 선택 사항입니다.</small><input id="ledgerFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
-      <label class="dropzone">지난해 운영현황 엑셀 <small>지난해와 비교할 때만 선택합니다.</small><input id="priorFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+    <section class="card" aria-labelledby="uploadTitle"><div class="section-heading"><span class="number">01</span><div><h2 id="uploadTitle">파일을 넣어 주세요</h2><p>각 칸에 파일을 끌어다 놓거나 클릭해서 선택하세요. 엑셀을 고치셨다면 새 파일을 다시 넣어 주세요.</p></div></div><div class="upload-grid">
+      <label class="dropzone" data-dropzone="operationFiles"><strong>운영현황 엑셀</strong><small>활동일, 단체, 프로그램, 장소, 인원을 읽습니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="operationFiles" aria-live="polite"></span><input id="operationFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+      <label class="dropzone" data-dropzone="ledgerFiles"><strong>집행장부 엑셀</strong><small>예산액과 총 집행액을 확인합니다. 선택 사항입니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="ledgerFiles" aria-live="polite"></span><input id="ledgerFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
+      <label class="dropzone" data-dropzone="priorFiles"><strong>지난해 운영현황 엑셀</strong><small>지난해와 비교할 때만 선택합니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="priorFiles" aria-live="polite"></span><input id="priorFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
     </div><div class="options"><label>보고 연도 <input id="reportYear" type="number" min="2000" max="2100" value="2026"></label><label>사업명 <input id="programName" value="전문봉사단"></label></div><p id="status" class="status" role="status">운영현황 엑셀을 선택해 주세요.</p></section>
 
     <section id="results" hidden>
