@@ -24,6 +24,8 @@
   }
   function validDate(y, m, d) { const date = new Date(y, m - 1, d); return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date : null; }
   const dateLabel = (d) => d ? `${d.getMonth() + 1}.${d.getDate()}.` : '';
+  const detailDate = (row) => row.date ? `${dateLabel(row.date)}(${['일', '월', '화', '수', '목', '금', '토'][row.date.getDay()]})${row.time ? ` ${row.time}` : ''}` : '';
+  const thousandWon = (amount) => amount ? Number((amount / 1000).toFixed(3)).toLocaleString('ko-KR', { maximumFractionDigits: 3 }) : '';
   const dateKey = (d) => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
   function column(headers, patterns) { return headers.findIndex((h) => patterns.some((p) => p.test(norm(h)))); }
   async function bookRows(file) {
@@ -95,7 +97,7 @@
         const group = clean(raw[cols.group]) || fallbackGroup;
         const program = clean(raw[cols.program]);
         if (!group || !program || /^(계|합계|총계)$/.test(group)) continue;
-        result.push({ id: `${file.name}|${sheet.name}|${i + 1}`, date, group, program, place: cols.place >= 0 ? clean(raw[cols.place]) : '', volunteer: count(raw[cols.volunteer]), target: cols.target >= 0 ? count(raw[cols.target]) : 0, targetKnown: cols.target >= 0 && clean(raw[cols.target]) !== '', amount: cols.amount >= 0 ? money(raw[cols.amount]) : 0, material: cols.remarks >= 0 ? materials(raw[cols.remarks]) : '', source: `${file.name} · ${sheet.name} · ${i + 1}행` });
+        result.push({ id: `${file.name}|${sheet.name}|${i + 1}`, date, time: String(raw[cols.date] ?? '').match(/\b\d{1,2}:\d{2}\s*[~～-]\s*\d{1,2}:\d{2}\b/)?.[0] || '', group, program, place: cols.place >= 0 ? clean(raw[cols.place]) : '', volunteer: count(raw[cols.volunteer]), target: cols.target >= 0 ? count(raw[cols.target]) : 0, targetKnown: cols.target >= 0 && clean(raw[cols.target]) !== '', amount: cols.amount >= 0 ? money(raw[cols.amount]) : 0, material: cols.remarks >= 0 ? materials(raw[cols.remarks]) : '', source: `${file.name} · ${sheet.name} · ${i + 1}행` });
       }
     }
     result.declared = declared.found ? declared : null;
@@ -275,21 +277,53 @@
   const replaceTokens = (root, values) => { for (const t of elements(root, 't')) for (const [key, value] of Object.entries(values)) t.textContent = t.textContent.replaceAll(`{{${key}}}`, String(value ?? '')); };
   const removeParagraph = (node) => { let p = node; while (p && p.localName !== 'p') p = p.parentNode; if (p?.parentNode) p.parentNode.removeChild(p); };
   const tables = (root) => elements(root, 'tbl');
+  function cellInRow(row, column) {
+    return elements(row, 'tc').find((cell) => elements(cell, 'cellAddr')[0]?.getAttribute('colAddr') === String(column));
+  }
+  function writeCellLines(cell, content, maxChars) {
+    if (!cell) return;
+    const chars = Array.from(String(content ?? ''));
+    const lines = Array.isArray(content) ? content.filter(Boolean) : [];
+    if (!Array.isArray(content)) for (let at = 0; at < chars.length; at += maxChars) lines.push(chars.slice(at, at + maxChars).join(''));
+    if (!lines.length) lines.push('');
+    const paragraph = elements(cell, 'p')[0], parent = paragraph?.parentNode;
+    if (!paragraph || !parent) return;
+    const old = elements(cell, 'p').filter((p) => p.parentNode === parent);
+    for (const p of old) p.remove();
+    for (const line of lines) {
+      const clone = paragraph.cloneNode(true);
+      for (const cache of elements(clone, 'linesegarray')) cache.remove();
+      const texts = elements(clone, 't');
+      for (const textNode of texts) textNode.textContent = '';
+      if (texts.length) texts[0].textContent = line;
+      parent.appendChild(clone);
+    }
+  }
   function repeatTableRows(xml, marker, data, options = {}) {
     const table = tables(xml).find((t) => allText(t).includes(`{{${marker}}}`)); if (!table) throw new Error(`한글 서식에서 ${marker} 행을 찾지 못했습니다.`);
     const master = elements(table, 'tr').find((tr) => allText(tr).includes(`{{${marker}}}`));
     const parent = master.parentNode; const rowIndex = [...parent.children].filter((x) => x.localName === 'tr').indexOf(master);
+    let insertedHeight = 0;
     for (let i = 0; i < data.length; i++) {
       const clone = master.cloneNode(true); replaceTokens(clone, data[i]);
+      if (data[i].__group !== undefined) writeCellLines(cellInRow(clone, 1), data[i].__group, 4);
+      if (data[i].__program !== undefined) writeCellLines(cellInRow(clone, 2), data[i].__program, 11);
+      if (data[i].__detail) {
+        writeCellLines(cellInRow(clone, 1), data[i].__dateParts, 99);
+        writeCellLines(cellInRow(clone, 2), data[i].DETAIL_PLACE, 4);
+        writeCellLines(cellInRow(clone, 4), data[i].DETAIL_PROGRAM, 11);
+        writeCellLines(cellInRow(clone, 7), data[i].DETAIL_MATERIAL, 5);
+      }
       elements(clone, 'cellAddr').forEach((addr) => addr.setAttribute('rowAddr', String(rowIndex + i)));
-      if (options.rowHeight) elements(clone, 'cellSz').forEach((cell) => cell.setAttribute('height', String(options.rowHeight)));
+      const height = data[i].__height || options.rowHeight || Number(elements(master, 'cellSz')[0]?.getAttribute('height')) || 3000;
+      insertedHeight += height;
+      elements(clone, 'cellSz').forEach((cell) => cell.setAttribute('height', String(height)));
       parent.insertBefore(clone, master);
     }
     parent.removeChild(master);
     table.setAttribute('rowCnt', String(rowIndex + data.length));
     const masterHeight = Number(elements(master, 'cellSz')[0]?.getAttribute('height')) || 3000;
-    const rowHeight = options.rowHeight || masterHeight;
-    const size = elements(table, 'sz')[0]; if (size) size.setAttribute('height', String(Math.max(4000, Number(size.getAttribute('height')) - masterHeight + data.length * rowHeight)));
+    const size = elements(table, 'sz')[0]; if (size) size.setAttribute('height', String(Math.max(4000, Number(size.getAttribute('height')) - masterHeight + insertedHeight)));
     if (options.widths) for (const cell of elements(table, 'tc')) {
       const addr = elements(cell, 'cellAddr')[0]; const col = Number(addr?.getAttribute('colAddr'));
       if (options.widths[col]) elements(cell, 'cellSz')[0]?.setAttribute('width', String(options.widths[col]));
@@ -299,21 +333,11 @@
   function removePreviousYear(xml) {
     const heading = [...xml.documentElement.children].find((p) => allText(p).includes('전년대비 실적'));
     const table = tables(xml).find((t) => allText(t).includes('{{PRIOR_YEAR}}'));
-    if (heading) heading.remove(); if (table) removeParagraph(table);
+    const footnote = [...xml.documentElement.children].find((p) => allText(p).includes('전년대비 증가율 계산'));
+    if (heading) heading.remove(); if (table) removeParagraph(table); if (footnote) footnote.remove();
   }
-  function setPhotoSize(pic, width, height, id) {
-    pic.setAttribute('id', String(id)); pic.setAttribute('instid', String(id));
-    for (const node of elements(pic, 'orgSz').concat(elements(pic, 'curSz'), elements(pic, 'sz'))) { node.setAttribute('width', String(width)); node.setAttribute('height', String(height)); }
-    for (const node of elements(pic, 'imgDim')) { node.setAttribute('dimwidth', String(width)); node.setAttribute('dimheight', String(height)); }
-    for (const node of elements(pic, 'imgClip')) { node.setAttribute('right', String(width)); node.setAttribute('bottom', String(height)); }
-    for (const node of elements(pic, 'rotationInfo')) { node.setAttribute('centerX', String(Math.round(width / 2))); node.setAttribute('centerY', String(Math.round(height / 2))); }
-    for (const point of elements(pic, 'pt0')) { point.setAttribute('x', '0'); point.setAttribute('y', '0'); }
-    for (const point of elements(pic, 'pt1')) { point.setAttribute('x', String(width)); point.setAttribute('y', '0'); }
-    for (const point of elements(pic, 'pt2')) { point.setAttribute('x', String(width)); point.setAttribute('y', String(height)); }
-    for (const point of elements(pic, 'pt3')) { point.setAttribute('x', '0'); point.setAttribute('y', String(height)); }
-  }
-  async function photoJpeg(file) {
-    const image = await createImageBitmap(file); const width = 1200, height = 800;
+  async function photoJpeg(file, ratio) {
+    const image = await createImageBitmap(file); const width = 1200, height = Math.round(width / ratio);
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
     const scale = Math.min(width / image.width, height / image.height); const w = Math.round(image.width * scale), h = Math.round(image.height * scale);
@@ -323,27 +347,28 @@
   async function addPhotos(xml, zip, manifest) {
     const title = [...xml.documentElement.children].find((p) => allText(p).includes('{{PHOTO_TITLE}}'));
     if (!title) return;
-    const date = title.nextElementSibling, desc = date?.nextElementSibling, tableP = desc?.nextElementSibling;
-    if (!date || !desc || !tableP || !allText(tableP).includes('사진 1')) throw new Error('활동사진 서식을 찾지 못했습니다.');
+    const tableP = title.nextElementSibling;
+    if (!tableP || !allText(tableP).includes('{{PHOTO_DATES}}') || !elements(tableP, 'tbl').length) throw new Error('활동사진 서식을 찾지 못했습니다.');
     const parent = title.parentNode; let photoIndex = 0, tableId = 2000;
     for (const group of state.groups) {
       const card = state.photoCards[group.key]; if (!card?.files.length) continue;
       for (let k = 0; k < card.files.length; k += 2) {
-        const blocks = [title, date, desc, tableP].map((node) => node.cloneNode(true));
+        const blocks = [title, tableP].map((node) => node.cloneNode(true));
         replaceTokens(blocks[0], { PHOTO_TITLE: card.title || `${group.group} · ${group.program}` });
-        replaceTokens(blocks[1], { PHOTO_DATES: card.dates || [...new Set(group.rows.map((r) => dateLabel(r.date)))].join(' / ') });
-        replaceTokens(blocks[2], { PHOTO_DESC: card.description || group.program });
-        const table = elements(blocks[3], 'tbl')[0]; if (table) { table.setAttribute('id', String(++tableId)); const size = elements(table, 'sz')[0]; if (size) size.setAttribute('height', '17000'); }
-        const photoRow = elements(table, 'tr').at(-1); elements(photoRow, 'cellSz').forEach((node) => node.setAttribute('height', '15500'));
-        const pics = elements(blocks[3], 'pic');
+        replaceTokens(blocks[1], { PHOTO_DATES: card.dates || [...new Set(group.rows.map((r) => dateLabel(r.date)))].join(' / '), PHOTO_DESC: card.description || group.program });
+        const table = elements(blocks[1], 'tbl')[0]; table.setAttribute('id', String(++tableId));
+        const pics = elements(blocks[1], 'pic');
         for (let j = 0; j < pics.length; j++) {
           const file = card.files[k + j];
           if (!file) { removeParagraph(pics[j]); continue; }
-          const blob = await photoJpeg(file); if (!blob) throw new Error('사진을 읽지 못했습니다.');
+          const size = elements(pics[j], 'curSz')[0];
+          const ratio = Number(size?.getAttribute('width')) / Number(size?.getAttribute('height')) || 2;
+          const blob = await photoJpeg(file, ratio); if (!blob) throw new Error('사진을 읽지 못했습니다.');
           const id = `annualphoto${++photoIndex}`;
           zip.file(`BinData/${id}.jpg`, blob);
           elements(pics[j], 'img')[0].setAttribute('binaryItemIDRef', id);
-          setPhotoSize(pics[j], 22000, 14500, 9400001 + photoIndex);
+          pics[j].setAttribute('id', String(9400001 + photoIndex));
+          pics[j].setAttribute('instid', String(9400001 + photoIndex));
           const item = manifest.createElementNS('http://www.idpf.org/2007/opf/', 'opf:item');
           item.setAttribute('id', id); item.setAttribute('href', `BinData/${id}.jpg`); item.setAttribute('media-type', 'image/jpeg'); item.setAttribute('isEmbeded', '1');
           elements(manifest, 'manifest')[0].appendChild(item);
@@ -351,7 +376,7 @@
         blocks.forEach((node) => parent.insertBefore(node, title));
       }
     }
-    [title, date, desc, tableP].forEach((node) => node.remove());
+    [title, tableP].forEach((node) => node.remove());
     if (!photoIndex) { const heading = [...xml.documentElement.children].find((p) => allText(p).includes('주요 활동사진')); if (heading) heading.remove(); }
   }
   function xmlFile(zip, path) { return zip.file(path).async('string').then((s) => { const doc = new DOMParser().parseFromString(s, 'application/xml'); if (doc.getElementsByTagName('parsererror').length) throw new Error('한글 서식 XML을 읽지 못했습니다.'); return doc; }); }
@@ -369,7 +394,41 @@
       if (t.operationSpent !== (state.declared?.amount || state.ledgerSpent || t.operationSpent)) summaryParts.push(`활동별 기재액 합계: ${fmt(t.operationSpent)}원`);
       const values = { YEAR: year(), PROGRAM: clean($('programName').value) || '봉사단', PERIOD: `${year()}. 1. ~ 12.`, GROUPS: `${t.groups}개 단체`, BUDGET: state.budget ? `${fmt(state.budget)}원` : '', GOAL: $('goal').value, ACHIEVEMENT: $('achievement').value, CHALLENGE: $('challenge').value, FUTURE: $('future').value, TOTAL_SUMMARY: summaryParts.length ? summaryParts.join(' / ') : `계: ${fmt(spent)}원` };
       if (kind === 'report') {
-        repeatTableRows(xml, 'ROW_NO', [{ ROW_NO: '계', ROW_NAME: '', ROW_COUNT: `${t.activities}회`, ROW_VOL: `${fmt(t.volunteer)}명`, ROW_TARGET: `${fmt(t.target)}명`, ROW_SPENT: fmt(spent), ROW_NOTE: '' }, ...state.groups.map((g, i) => ({ ROW_NO: i + 1, ROW_NAME: `${g.group} · ${g.program}`, ROW_COUNT: `${g.rows.length}회`, ROW_VOL: `${fmt(g.volunteer)}명`, ROW_TARGET: g.targetKnown ? `${fmt(g.target)}명` : '-', ROW_SPENT: g.hasAmount ? fmt(g.spent) : '-', ROW_NOTE: '' }))], { rowHeight: 5000, widths: [2600, 22000, 4400, 4500, 4500, 6500, 3023] });
+        replaceTokens(xml, { TOTAL_COUNT: `${t.activities}회`, TOTAL_VOL: `${fmt(t.volunteer)}명`, TOTAL_TARGET: `${fmt(t.target)}명`, TOTAL_SPENT: fmt(spent) });
+        const tablePara = [...xml.documentElement.children].find((p) => allText(p).includes('{{ROW_NO}}'));
+        if (!tablePara) throw new Error('추진실적 원본 표를 찾지 못했습니다.');
+        const tableParent = tablePara.parentNode;
+        const records = state.groups.map((g, i) => ({ ROW_NO: i + 1, ROW_GROUP: g.group, ROW_NAME: g.program, ROW_COUNT: `${g.rows.length}회`, ROW_VOL: `${fmt(g.volunteer)}명`, ROW_TARGET: g.targetKnown ? `${fmt(g.target)}명` : '-', ROW_SPENT: g.hasAmount ? fmt(g.spent) : '-', ROW_NOTE: '', __group: g.group, __program: g.program }));
+        const byGroup = new Map();
+        for (const record of records) { if (!byGroup.has(record.__group)) byGroup.set(record.__group, []); byGroup.get(record.__group).push(record); }
+        const chunks = [];
+        for (const groupRecords of byGroup.values()) for (let at = 0; at < groupRecords.length;) {
+          const take = chunks.length ? 6 : 4;
+          const chunk = groupRecords.slice(at, at + take);
+          const groupHeight = 1000 + 1600 * Math.ceil(chunk[0].__group.length / 4);
+          for (const record of chunk) record.__height = Math.max(3551, 1000 + 1400 * Math.ceil(record.__program.length / 11), Math.ceil(groupHeight / chunk.length));
+          chunks.push(chunk);
+          at += take;
+        }
+        for (const [index, chunk] of chunks.entries()) {
+          const block = tablePara.cloneNode(true);
+          const table = elements(block, 'tbl')[0]; table.setAttribute('id', String(8100000 + index));
+          if (index) {
+            const totalRow = elements(table, 'tr')[2];
+            const totalHeight = Number(elements(totalRow, 'cellSz')[0]?.getAttribute('height')) || 2423;
+            totalRow.remove();
+            table.setAttribute('rowCnt', '3');
+            const size = elements(table, 'sz')[0]; size.setAttribute('height', String(Number(size.getAttribute('height')) - totalHeight));
+          }
+          repeatTableRows(block, 'ROW_NO', chunk);
+          const dataRows = elements(table, 'tr').slice(index ? 2 : 3);
+          const groupCell = cellInRow(dataRows[0], 1);
+          elements(groupCell, 'cellSpan')[0].setAttribute('rowSpan', String(dataRows.length));
+          elements(groupCell, 'cellSz')[0].setAttribute('height', String(chunk.reduce((sum, row) => sum + row.__height, 0)));
+          for (const row of dataRows.slice(1)) cellInRow(row, 1)?.remove();
+          tableParent.insertBefore(block, tablePara);
+        }
+        tablePara.remove();
         if (state.priorRows.length) {
           const p = totals(state.priorRows);
           replaceTokens(xml, { PRIOR_YEAR: year() - 1, PRIOR_GROUPS: `${p.groups}단체`, PRIOR_COUNT: `${p.activities}회`, PRIOR_VOL: `${fmt(p.volunteer)}명`, PRIOR_TARGET: `${fmt(p.target)}명`, PRIOR_SPENT: `${fmt(state.priorRows.declared?.amount || p.operationSpent)}원`, CURRENT_GROUPS: `${t.groups}단체`, CURRENT_COUNT: `${t.activities}회`, CURRENT_VOL: `${fmt(t.volunteer)}명`, CURRENT_TARGET: `${fmt(t.target)}명`, CURRENT_SPENT: `${fmt(spent)}원` });
@@ -380,9 +439,22 @@
         zip.remove('BinData/placeholder.png');
         zip.file('Contents/content.hpf', new XMLSerializer().serializeToString(manifest));
       } else {
-        const page = elements(xml, 'pagePr')[0];
-        if (page) { page.setAttribute('landscape', 'NARROWLY'); page.setAttribute('width', '84188'); page.setAttribute('height', '59528'); const margin = elements(page, 'margin')[0]; if (margin) { margin.setAttribute('left', '4000'); margin.setAttribute('right', '4000'); margin.setAttribute('top', '3000'); margin.setAttribute('bottom', '3000'); } }
-        repeatTableRows(xml, 'DETAIL_MONTH', state.rows.map((r) => ({ DETAIL_MONTH: r.date.getMonth() + 1, DETAIL_DATE: dateLabel(r.date), DETAIL_PLACE: r.place, DETAIL_GROUP: r.group, DETAIL_PROGRAM: r.program, DETAIL_VOL: r.volunteer || '', DETAIL_TARGET: r.target || '', DETAIL_MATERIAL: r.material, DETAIL_AMOUNT: r.amount ? fmt(r.amount) : '' })), { rowHeight: 4300, widths: [3500, 6500, 10000, 14000, 15000, 4500, 4500, 12000, 6000] });
+        const original = [...xml.documentElement.children].slice(0, 3);
+        if (original.length !== 3 || !allText(original[2]).includes('{{DETAIL_MONTH}}')) throw new Error('추진내역 원본 서식을 찾지 못했습니다.');
+        const parent = original[0].parentNode;
+        const grouped = [...new Map(state.rows.map((r) => [r.group, null])).keys()];
+        for (const [index, name] of grouped.entries()) {
+          const blocks = original.map((p) => p.cloneNode(true));
+          if (index) {
+            blocks[0].setAttribute('pageBreak', '1');
+            for (const sec of elements(blocks[0], 'secPr')) sec.parentNode.remove();
+          }
+          replaceTokens(blocks[1], { GROUP_NAME: name });
+          const rows = state.rows.filter((r) => r.group === name);
+          repeatTableRows(blocks[2], 'DETAIL_MONTH', rows.map((r) => ({ DETAIL_MONTH: r.date.getMonth() + 1, DETAIL_DATE: detailDate(r), DETAIL_PLACE: r.place, DETAIL_PROGRAM: r.program, DETAIL_VOL: r.volunteer || '', DETAIL_TARGET: r.target || '', DETAIL_MATERIAL: r.material, DETAIL_AMOUNT: thousandWon(r.amount), __detail: true, __dateParts: [`${dateLabel(r.date)}(${['일', '월', '화', '수', '목', '금', '토'][r.date.getDay()]})`, r.time ? `${r.time.match(/^\d{1,2}:\d{2}/)?.[0] || ''}~` : ''], __height: Math.max(2842, 650 + 1400 * Math.max(r.time ? 2 : 1, Math.ceil(r.place.length / 4), Math.ceil(r.program.length / 11), Math.ceil(r.material.length / 5))) })));
+          blocks.forEach((p) => parent.insertBefore(p, original[0]));
+        }
+        original.forEach((p) => p.remove());
       }
       replaceTokens(xml, values);
       zip.file('Contents/section0.xml', new XMLSerializer().serializeToString(xml));
