@@ -58,6 +58,13 @@ def cell_by_col(row, col):
 
 def write_zip(path, source, section, manifest, preview):
     placeholder = (HERE / "templates" / "placeholder.png").read_bytes()
+    for item in found(manifest, "metadata")[0]:
+        if etree.QName(item).localname == "title":
+            item.text = preview
+        elif item.get("name", "").lower() in {
+            "creator", "lastsaveby", "createddate", "modifieddate", "date"
+        }:
+            item.text = ""
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(
         path, "w", compression=zipfile.ZIP_DEFLATED
     ) as output:
@@ -211,9 +218,96 @@ def detail(source, target):
     write_zip(target, source, section, manifest, "{{YEAR}} {{PROGRAM}} 운영 추진 결과")
 
 
+def family_report(source, target):
+    with zipfile.ZipFile(source) as z:
+        section = etree.fromstring(z.read("Contents/section0.xml"))
+        manifest = etree.fromstring(z.read("Contents/content.hpf"))
+    original = list(section)
+    keep = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+            20, 21, 22, 23, 24, 26, 27, 28, 29, 51, 52, 67, 68, 80]
+    for node in original:
+        section.remove(node)
+    for index in keep:
+        section.append(original[index])
+    for index, value in {
+        0: "{{YEAR}} 가족봉사단 운영 사업 추진 결과",
+        4: "  ○ 사업기간: {{PERIOD}}",
+        5: "  ○ 참여단체: {{GROUPS}}",
+        6: "  ○ 사업비: {{BUDGET}}",
+        8: "    - {{GOAL_1}}", 9: "    - {{GOAL_2}}", 10: "    - {{GOAL_3}}",
+        14: "  ○ {{YEAR}}년 사업 진행 현황(총괄)",
+        17: "  ○ 전년대비 실적({{PRIOR_YEAR}}년)",
+        19: "   * 전년대비 증가율 계산: 현재-과거/과거×100",
+        21: "  ○ 가족봉사단 세부 프로그램 운영 현황",
+        24: "  ○ 주요 활동 내용",
+        29: "  ○ {{F_EVAL}}",
+        52: "  ○ {{F_OVERALL}}",
+        68: "󰏅 {{PHOTO_GROUP}}",
+    }.items():
+        set_text(original[index], value)
+
+    summary = found(original[15], "tbl")[0]
+    summary_row = found(summary, "tr")[2]
+    for col, value in {0: "{{F_PERIOD}}", 1: "{{F_GROUP_COUNT}}", 2: "{{F_VOL}}",
+                       3: "{{F_TARGET}}", 4: "{{F_COUNT}}", 5: "{{F_SUMMARY_PROGRAMS}}",
+                       6: "{{F_SPENT}}", 7: "{{F_RATE}}"}.items():
+        set_text(cell_by_col(summary_row, col), value)
+
+    previous = found(original[18], "tbl")[0]
+    for row, names in zip(found(previous, "tr")[1:], [
+        ["PRIOR_YEAR", "PRIOR_GROUPS", "PRIOR_COUNT", "PRIOR_VOL", "PRIOR_TARGET", "PRIOR_SPENT"],
+        ["YEAR", "CURRENT_GROUPS", "CURRENT_COUNT", "CURRENT_VOL", "CURRENT_TARGET", "CURRENT_SPENT"],
+    ]):
+        for col, key in enumerate(names):
+            set_text(cell_by_col(row, col), "{{" + key + "}}")
+
+    group_table = found(original[22], "tbl")[0]
+    group_rows = found(group_table, "tr")
+    for col, value in {0: "", 1: "{{F_TOTAL_VOL}}", 2: "{{F_TOTAL_TARGET}}",
+                       3: "{{F_TOTAL_COUNT}}", 4: "{{F_TOTAL_SPENT}}", 5: ""}.items():
+        set_text(cell_by_col(group_rows[2], col), value)
+    group_master = copy.deepcopy(group_rows[3])
+    for row in group_rows[3:]:
+        row.getparent().remove(row)
+    for addr in found(group_master, "cellAddr"):
+        addr.set("rowAddr", "3")
+    for col, value in {0: "{{F_GROUP_NAME}}", 1: "{{F_GROUP_VOL}}", 2: "{{F_GROUP_TARGET}}",
+                       3: "{{F_GROUP_PROGRAMS}}", 4: "{{F_GROUP_SPENT}}", 5: "{{F_GROUP_NOTE}}"}.items():
+        set_text(cell_by_col(group_master, col), value)
+    group_table.append(group_master)
+    group_table.set("rowCnt", "4")
+    found(group_table, "sz")[0].set("height", str(sum(int(found(row, "cellSz")[0].get("height")) for row in found(group_table, "tr"))))
+
+    activity_table = found(original[26], "tbl")[0]
+    activity_rows = found(activity_table, "tr")
+    activity_master = copy.deepcopy(activity_rows[1])
+    for row in activity_rows[1:]:
+        row.getparent().remove(row)
+    for addr in found(activity_master, "cellAddr"):
+        addr.set("rowAddr", "1")
+    set_text(cell_by_col(activity_master, 0), "{{F_ACTIVITY_GROUP}}")
+    set_text(cell_by_col(activity_master, 1), "{{F_ACTIVITY_TEXT}}")
+    activity_table.append(activity_master)
+    activity_table.set("rowCnt", "2")
+    found(activity_table, "sz")[0].set("height", str(sum(int(found(cell_by_col(row, 0), "cellSz")[0].get("height")) for row in found(activity_table, "tr"))))
+
+    photo_table = found(original[80], "tbl")[0]
+    photo_rows = found(photo_table, "tr")
+    set_text(cell_by_col(photo_rows[0], 0), "  ▶ 내용: {{F_PHOTO_DESC_1}}")
+    set_text(cell_by_col(photo_rows[4], 0), "  ▶ 내용: {{F_PHOTO_DESC_2}}")
+    for picture in found(photo_table, "pic"):
+        found(picture, "img")[0].set("binaryItemIDRef", "placeholder")
+    for cache in found(section, "linesegarray"):
+        cache.getparent().remove(cache)
+    strip_manifest_images(manifest, True)
+    write_zip(target, source, section, manifest, "{{YEAR}} 가족봉사단 운영 사업 추진 결과")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: build-reference-templates.py REPORT_REFERENCE.hwpx DETAIL_REFERENCE.hwpx")
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("Usage: build-reference-templates.py REPORT_REFERENCE.hwpx DETAIL_REFERENCE.hwpx [FAMILY_REPORT_REFERENCE.hwpx]")
     target_dir = HERE / "templates"
     report(Path(sys.argv[1]), target_dir / "report-base.hwpx")
     detail(Path(sys.argv[2]), target_dir / "detail-base.hwpx")
+    if len(sys.argv) == 4:
+        family_report(Path(sys.argv[3]), target_dir / "family-report-base.hwpx")

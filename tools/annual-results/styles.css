@@ -11,3 +11,10 @@
 .photo-dropzone{display:block;border:1px dashed #a9c4cb;border-radius:9px;padding:12px;background:#fbfdfd}
 .photo-dropzone .drop-hint{margin-top:7px}
 .photo-dropzone input[type=file]{max-width:100%}
+[hidden]{display:none!important}
+#standardFields,#familyFields{margin-top:15px}
+.family-eval-rows{display:grid;gap:14px}
+.family-eval-card{border:1px solid #dce8e9;border-radius:10px;padding:15px;background:#fbfdfd}
+.family-eval-card h4{margin:0 0 10px;font-size:14px}
+.family-eval-card label,.wide-field{display:block;font-size:13px;font-weight:700;margin-top:10px}
+.family-eval-card textarea,.family-eval-card input,.wide-field textarea{display:block;width:100%;border:1px solid #d2e2e3;border-radius:8px;padding:10px;margin-top:6px;font:inherit;line-height:1.5}
