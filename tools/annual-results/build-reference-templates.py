@@ -303,11 +303,56 @@ def family_report(source, target):
     write_zip(target, source, section, manifest, "{{YEAR}} 가족봉사단 운영 사업 추진 결과")
 
 
+def family_detail(source, target, narrow=False):
+    with zipfile.ZipFile(source) as z:
+        section = etree.fromstring(z.read("Contents/section0.xml"))
+        manifest = etree.fromstring(z.read("Contents/content.hpf"))
+    paragraphs = list(section)
+    set_text(paragraphs[0], "{{YEAR}}년 가족봉사단 운영 추진 결과")
+    set_text(paragraphs[1], "(단체명: {{GROUP}})")
+    table = found(paragraphs[2], "tbl")[0]
+    rows = found(table, "tr")
+    first_activity = next(row for row in rows[2:-1]
+                          if any("." in (part.text or "") for part in text_nodes(cell_by_col(row, 1))))
+    first_empty = next(row for row in rows[2:-1]
+                       if not any((part.text or "").strip() for part in text_nodes(cell_by_col(row, 1))))
+    empty_master = copy.deepcopy(first_empty)
+    master = copy.deepcopy(first_activity)
+    total = rows[-1]
+    for row in rows[2:-1]:
+        row.getparent().remove(row)
+    cols = {"MONTH": 0, "DATE": 1, "PLACE": 2,
+            "PROGRAM": 3 if narrow else 4, "VOL": 4 if narrow else 5,
+            "TARGET": 5 if narrow else 6, "MATERIAL": 6 if narrow else 7,
+            "AMOUNT": 7 if narrow else 8}
+    for key, column in cols.items():
+        set_text(cell_by_col(master, column), "{{D_" + key + "}}")
+    for addr in found(master, "cellAddr"):
+        addr.set("rowAddr", "3")
+    set_text(cell_by_col(empty_master, 0), "{{D_EMPTY_MONTH}}")
+    for addr in found(empty_master, "cellAddr"):
+        addr.set("rowAddr", "2")
+    table.insert(list(table).index(total), empty_master)
+    table.insert(list(table).index(total), master)
+    for addr in found(total, "cellAddr"):
+        addr.set("rowAddr", "4")
+    set_text(cell_by_col(total, 1), "{{D_TOTAL}}원")
+    table.set("rowCnt", "5")
+    found(table, "sz")[0].set("height", str(sum(int(found(row, "cellSz")[0].get("height")) for row in found(table, "tr"))))
+    for cache in found(section, "linesegarray"):
+        cache.getparent().remove(cache)
+    strip_manifest_images(manifest, False)
+    write_zip(target, source, section, manifest, "{{YEAR}}년 {{GROUP}} 운영 추진 결과")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
-        raise SystemExit("Usage: build-reference-templates.py REPORT_REFERENCE.hwpx DETAIL_REFERENCE.hwpx [FAMILY_REPORT_REFERENCE.hwpx]")
+    if len(sys.argv) not in (3, 4, 8):
+        raise SystemExit("Usage: build-reference-templates.py REPORT_REFERENCE.hwpx DETAIL_REFERENCE.hwpx [FAMILY_REPORT_REFERENCE.hwpx [WORLD.hwpx DALBODRE.hwpx NONSANI.hwpx TTUGI.hwpx]]")
     target_dir = HERE / "templates"
     report(Path(sys.argv[1]), target_dir / "report-base.hwpx")
     detail(Path(sys.argv[2]), target_dir / "detail-base.hwpx")
-    if len(sys.argv) == 4:
+    if len(sys.argv) >= 4:
         family_report(Path(sys.argv[3]), target_dir / "family-report-base.hwpx")
+    if len(sys.argv) == 8:
+        for name, source, narrow in zip(("world", "dalbodre", "nonsani", "ttugi"), sys.argv[4:], (False, False, True, False)):
+            family_detail(Path(source), target_dir / f"family-detail-{name}.hwpx", narrow)

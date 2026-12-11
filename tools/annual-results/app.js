@@ -1,9 +1,16 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const state = { operationFiles: [], ledgerFiles: [], priorFiles: [], rows: [], priorRows: [], priorStats: null, declared: null, operationBudget: 0, budget: 0, ledgerSpent: null, groups: [], photoCards: {}, familyFields: {}, workId: null };
+  const state = { operationFiles: [], ledgerFiles: [], priorFiles: [], rows: [], priorRows: [], priorStats: null, priorError: '', declared: null, operationBudget: 0, budget: 0, ledgerSpent: null, groups: [], photoCards: {}, familyFields: {}, workId: null };
   const DB_NAME = 'volunteer-annual-results';
   const STORE = 'projects';
+  const LAST_WORK = 'volunteer-annual-results:last-work';
+  let autoSaveTimer, loadingWork = false, savePending = Promise.resolve();
+  function queueSave() {
+    if (loadingWork || !state.rows.length) return;
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => { void saveWork(true); }, 700);
+  }
   const money = (value) => { const n = Number(String(value ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0; };
   const count = (value) => { const n = Number(String(value ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n) : 0; };
   const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -35,7 +42,8 @@
     }
     const guide = $('priorGuide');
     if (guide) {
-      guide.textContent = state.priorStats ? `${year() - 1}년 자료에서 ${fmt(state.priorStats.activities)}회 활동, 봉사자 ${fmt(state.priorStats.volunteer)}명, 대상자 ${fmt(state.priorStats.target)}명, 예산집행 ${fmt(state.priorStats.spent)}원을 읽었습니다.` : `전년도 비교표를 만들려면 ${year() - 1}년 결과보고서 한글 파일이나 ${year() - 1}년 운영현황 엑셀을 넣어 주세요.`;
+      const groupFiles = state.priorFiles.filter((file) => /가족봉사단\.hwp(x)?$/i.test(file.name)).length;
+      guide.textContent = state.priorStats ? `${year() - 1}년 자료에서 ${fmt(state.priorStats.activities)}회 활동, 봉사자 ${fmt(state.priorStats.volunteer)}명, 대상자 ${fmt(state.priorStats.target)}명, 예산집행 ${fmt(state.priorStats.spent)}원을 읽었습니다.${groupFiles ? ` 단체별 원본 ${groupFiles}개도 선택했습니다.` : ''}` : `전년도 비교표를 만들려면 ${year() - 1}년 연간 결과보고서 한글 파일이나 운영현황 엑셀을 넣어 주세요.${groupFiles ? ` 단체별 원본 ${groupFiles}개는 선택했습니다.` : ''}`;
       guide.classList.toggle('ready', Boolean(state.priorStats));
     }
   }
@@ -74,17 +82,22 @@
         const place = column(h, [/장소/, /활동장소/]);
         const amount = column(h, [/운영비/, /사용액/, /예산집행/]);
         const remarks = column(h, [/비고/, /활동재료/, /재료/]);
+        const materialNotes = column(h, [/잔액/, /구매내역/, /구입내역/]);
+        const households = column(h, [/참여가정수/, /가정수/]);
         const revision = Number(sheet.name.match(/\((\d+)\)/)?.[1]) || 1;
         const score = (sheetYear === selectedYear ? 100 : -100) + (target >= 0 ? 10 : 0) + (amount >= 0 ? 10 : 0) + (place >= 0 ? 5 : 0) + sheet.rows.length / 10 + revision / 100 + sheetIndex / 10000;
-        choices.push({ sheet, header: i, cols: { date, program, group, volunteer, target, place, amount, remarks }, sheetYear, score });
+        choices.push({ sheet, header: i, cols: { date, program, group, volunteer, target, place, amount, remarks, materialNotes, households }, sheetYear, score });
         break;
       }
     }
     return choices.sort((a, b) => b.score - a.score)[0] || null;
   }
   function materials(text) {
-    const known = /배너|현수막|숫돌|뽁뽁이|에어캡|사포|수세미실|코바늘|기통석|핀셋|물티슈|간식|숫돌받침대/;
-    return String(text ?? '').split(/[\n\r]+/).map((s) => { const m = s.match(/^\s*([^:：]+)\s*[:：]\s*[\d,]+\s*(?:원)?\s*$/); return m && known.test(m[1]) ? clean(m[1]) : ''; }).filter(Boolean).join(', ');
+    const known = /재료|배너|현수막|숫돌|뽁뽁이|에어캡|사포|수세미실|코바늘|기통석|핀셋|물티슈|간식|숫돌받침대/;
+    return String(text ?? '').split(/[\n\r]+/).map((s) => {
+      const m = s.match(/^\s*(?:\d{1,2}[./]\d{1,2}\s*)?([^:：]+)\s*[:：]\s*[\d,]+\s*(?:원)?\s*$/);
+      return m && known.test(m[1]) ? clean(m[1]) : '';
+    }).filter(Boolean).join(', ');
   }
   async function parseOperations(files, selectedYear) {
     const result = [];
@@ -113,7 +126,7 @@
         if (!budgetText && cols.amount >= 0) {
           const balanceCol = column(sheet.rows[header] || [], [/잔액/, /남은금액/]);
           const balance = balanceCol >= 0 ? money(summary[balanceCol]) : 0;
-          if (balance && money(summary[cols.amount])) operationBudget += money(summary[cols.amount]) + balance;
+          if (balanceCol >= 0 && money(summary[cols.amount])) operationBudget += money(summary[cols.amount]) + balance;
         }
       }
       for (let i = header + 1; i < sheet.rows.length; i++) {
@@ -123,7 +136,9 @@
         const group = clean(raw[cols.group]) || fallbackGroup;
         const program = clean(raw[cols.program]);
         if (!group || !program || /^(계|합계|총계)$/.test(group)) continue;
-        result.push({ id: `${file.name}|${sheet.name}|${i + 1}`, date, time: String(raw[cols.date] ?? '').match(/\b\d{1,2}:\d{2}\s*[~～-]\s*\d{1,2}:\d{2}\b/)?.[0] || '', group, program, place: cols.place >= 0 ? clean(raw[cols.place]) : '', volunteer: count(raw[cols.volunteer]), target: cols.target >= 0 ? count(raw[cols.target]) : 0, targetKnown: cols.target >= 0 && clean(raw[cols.target]) !== '', amount: cols.amount >= 0 ? money(raw[cols.amount]) : 0, material: cols.remarks >= 0 ? materials(raw[cols.remarks]) : '', source: `${file.name} · ${sheet.name} · ${i + 1}행` });
+        const material = [cols.materialNotes, cols.remarks].filter((c) => c >= 0).map((c) => materials(raw[c])).filter(Boolean).join(', ');
+        const timeText = String(raw[cols.date] ?? '');
+        result.push({ id: `${file.name}|${sheet.name}|${i + 1}`, date, time: timeText.match(/\b\d{1,2}:\d{2}\s*[~～-]\s*\d{1,2}:\d{2}\b/)?.[0] || timeText.match(/\b\d{1,2}:\d{2}\s*~/)?.[0] || '', group, program, place: cols.place >= 0 ? clean(raw[cols.place]) : '', volunteer: count(raw[cols.volunteer]), target: cols.target >= 0 ? count(raw[cols.target]) : 0, targetKnown: cols.target >= 0 && clean(raw[cols.target]) !== '', households: cols.households >= 0 ? count(raw[cols.households]) : 0, amount: cols.amount >= 0 ? money(raw[cols.amount]) : 0, material, source: `${file.name} · ${sheet.name} · ${i + 1}행` });
       }
     }
     result.declared = declared.found ? declared : null;
@@ -172,17 +187,30 @@
     const [groups, activities, volunteer, target, spent] = cells.slice(1, 6).map(firstNumber);
     return groups && activities && volunteer && spent ? { groups, activities, volunteer, target, spent } : null;
   }
+  function priorGoals(lines) {
+    const start = lines.findIndex((line) => /사업의 목표/.test(line));
+    if (start < 0) return [];
+    const goals = [];
+    for (const line of lines.slice(start + 1, start + 12)) {
+      const value = clean(line);
+      if (/^(Ⅱ|II|추진실적|□)/.test(value)) break;
+      if (/^[-–]/.test(value)) goals.push(value.replace(/^[-–]\s*/, ''));
+      else if (goals.length && /[가-힣]/.test(value) && !/^○/.test(value)) goals[goals.length - 1] += ` ${value}`;
+    }
+    return goals.slice(0, 4);
+  }
   async function priorFromHwpx(file, expectedYear) {
     const zip = await JSZip.loadAsync(file);
     const sections = Object.keys(zip.files).filter((name) => /^Contents\/section\d+\.xml$/.test(name)).sort();
     for (const section of sections) {
       const xml = new DOMParser().parseFromString(await zip.file(section).async('string'), 'application/xml');
       if (xml.getElementsByTagName('parsererror').length) continue;
+      const goals = priorGoals([...xml.documentElement.children].filter((node) => node.localName === 'p').map((node) => [...node.getElementsByTagName('*')].filter((part) => part.localName === 't').map((part) => part.textContent).join(' ')));
       for (const table of [...xml.getElementsByTagName('*')].filter((node) => node.localName === 'tbl')) {
         for (const row of [...table.children].filter((node) => node.localName === 'tr')) {
           const cells = [...row.children].filter((node) => node.localName === 'tc').map((cell) => [...cell.getElementsByTagName('*')].filter((node) => node.localName === 't').map((node) => node.textContent).join(' '));
           const stats = priorStatsFromCells(cells, expectedYear);
-          if (stats) return stats;
+          if (stats) return { ...stats, goals };
         }
       }
     }
@@ -215,7 +243,7 @@
     }
     for (let i = 0; i + 5 < lines.length; i++) {
       const stats = priorStatsFromCells(lines.slice(i, i + 6), expectedYear);
-      if (stats) return stats;
+      if (stats) return { ...stats, goals: priorGoals(lines) };
     }
     throw new Error(`${expectedYear}년 실적 행을 한글 파일에서 찾지 못했습니다. 전년도 결과보고서인지 확인해 주세요.`);
   }
@@ -244,7 +272,13 @@
       state.operationBudget = state.rows.operationBudget;
       state.sourceSheets = state.rows.sourceSheets;
       state.priorRows = [];
-      state.priorStats = state.priorFiles.length ? await readPriorStats(state.priorFiles[0], y - 1) : null;
+      const priorAggregate = state.priorFiles.find((file) => /연간.*(결과|추진)|운영\s*현황/.test(file.name))
+        || state.priorFiles.find((file) => !/가족봉사단\.hwp(x)?$/i.test(file.name) && (file.size > 1000000 || /\.xlsx?$/i.test(file.name)));
+      state.priorStats = null; state.priorError = '';
+      if (priorAggregate) {
+        try { state.priorStats = await readPriorStats(priorAggregate, y - 1); }
+        catch (error) { state.priorError = error.message; }
+      }
       renderFileLists();
       const ledger = state.ledgerFiles.length ? await parseLedger(state.ledgerFiles, y) : { spent: null, budget: 0 };
       state.ledgerSpent = ledger.spent; state.budget = ledger.budget || state.operationBudget;
@@ -256,10 +290,12 @@
         else if (/전문봉사단/.test(names)) $('programName').value = '전문봉사단';
       }
       if (!retainPhotos) state.photoCards = {};
-      if (!retainText) { $('achievement').value = defaultAchievement(); $('goal').value = ''; $('challenge').value = ''; $('future').value = ''; $('overallEvaluation').value = defaultAchievement(); state.familyFields = {}; }
+      if (!retainText) { $('achievement').value = defaultAchievement(); $('goal').value = state.priorStats?.goals?.join('\n') || ''; $('challenge').value = ''; $('future').value = ''; $('overallEvaluation').value = defaultAchievement(); state.familyFields = {}; }
+      else if (!$('goal').value && state.priorStats?.goals?.length) $('goal').value = state.priorStats.goals.join('\n');
       $('results').hidden = false;
       render();
       status(`${state.rows.length}개 활동을 읽었습니다. 사진과 문장을 확인한 뒤 한글 파일을 내려받으세요.`);
+      queueSave();
     } catch (error) { $('results').hidden = true; status(error.message || '엑셀을 읽지 못했습니다.', true); }
   }
   function render() {
@@ -272,7 +308,12 @@
     if (state.declared?.volunteer && state.declared.volunteer !== t.volunteer) notices.push(`운영현황 맨 위 봉사자 합계 ${fmt(state.declared.volunteer)}명과 활동 행 합계 ${fmt(t.volunteer)}명이 다릅니다. 원본을 확인해 주세요.`);
     if (state.declared?.target && state.declared.target !== t.target) notices.push(`운영현황 맨 위 대상자 합계 ${fmt(state.declared.target)}명과 활동 행 합계 ${fmt(t.target)}명이 다릅니다. 원본을 확인해 주세요.`);
     if (state.declared?.amount && state.declared.amount !== t.operationSpent) notices.push(`운영현황 맨 위 운영비 합계 ${fmt(state.declared.amount)}원과 활동 행 합계 ${fmt(t.operationSpent)}원이 다릅니다. 원본을 확인해 주세요.`);
+    if (/가족봉사단/.test($('programName').value)) {
+      const missingMaterials = state.rows.filter((row) => row.amount > 0 && !row.material).length;
+      if (missingMaterials) notices.push(`지출이 있지만 활동재료가 명확히 적혀 있지 않은 활동 ${missingMaterials}건이 있습니다. 단체별 추진내역을 받기 전에 위 표의 활동재료 칸을 확인해 주세요.`);
+    }
     if (!state.priorStats) notices.push(`${year() - 1}년 결과보고서 한글 파일이나 운영현황 엑셀을 넣어 주세요. 전년도 비교표는 전년도 자료가 있어야 만들어집니다.`);
+    if (state.priorError) notices.push(`전년도 자료 확인: ${state.priorError}`);
     if (state.sourceSheets?.length) notices.push(`읽은 엑셀 시트: ${state.sourceSheets.join(' · ')}`);
     $('warnings').innerHTML = notices.map((n) => `<div class="notice">${esc(n)}</div>`).join('');
     $('activityTable').innerHTML = `<table><thead><tr><th>활동일</th><th>봉사단</th><th>프로그램명</th><th>장소</th><th>봉사자</th><th>대상자</th><th>운영비</th><th>활동재료</th></tr></thead><tbody>${state.rows.map((r, i) => `<tr><td>${dateLabel(r.date)}</td><td><input data-row="${i}" data-field="group" value="${esc(r.group)}" aria-label="${i + 1}행 봉사단"></td><td><input data-row="${i}" data-field="program" value="${esc(r.program)}" aria-label="${i + 1}행 프로그램명"></td><td><input data-row="${i}" data-field="place" value="${esc(r.place)}" aria-label="${i + 1}행 장소"></td><td><input type="number" min="0" data-row="${i}" data-field="volunteer" value="${r.volunteer}" aria-label="${i + 1}행 봉사자"></td><td><input type="number" min="0" data-row="${i}" data-field="target" value="${r.target}" aria-label="${i + 1}행 대상자"></td><td>${fmt(r.amount)}</td><td><input data-row="${i}" data-field="material" value="${esc(r.material)}" aria-label="${i + 1}행 활동재료"></td></tr>`).join('')}</tbody></table>`;
@@ -282,10 +323,12 @@
       if (input.dataset.field === 'target') row.targetKnown = input.value.trim() !== '';
       state.groups = groupRows(state.rows);
       render();
-      status('표에서 고친 내용을 반영했습니다. 현재 작업 저장을 누르면 다시 열 수 있습니다.');
+      status('표에서 고친 내용을 반영했습니다. 작성 내용은 자동 저장됩니다.');
+      queueSave();
     }));
     renderPhotos();
     renderFamilyFields();
+    renderFamilyDownloads();
   }
   function familyGroups() {
     const groups = new Map();
@@ -299,6 +342,14 @@
     const short = String(name).match(/월드프랜드|논사니|달보드레|뚜기/);
     return short ? short[0] : name;
   }
+  const familyTemplate = (name) => ({ 월드프랜드: 'world', 달보드레: 'dalbodre', 논사니: 'nonsani', 뚜기: 'ttugi' })[familyLabel(name)] || 'world';
+  function renderFamilyDownloads() {
+    const family = /가족봉사단/.test($('programName').value) && state.rows.length > 0;
+    $('familyDownloads').hidden = !family;
+    if (!family) return;
+    $('familyDownloadButtons').innerHTML = familyGroups().map((group) => `<button type="button" data-family-download="${esc(group.name)}">${esc(familyLabel(group.name))} 추진내역 HWPX 다운로드</button>`).join('');
+    $('familyDownloadButtons').querySelectorAll('[data-family-download]').forEach((button) => button.addEventListener('click', () => downloadFamilyDetail(button.dataset.familyDownload, button)));
+  }
   function renderFamilyFields() {
     const family = /가족봉사단/.test($('programName').value);
     $('familyFields').hidden = !family;
@@ -306,10 +357,10 @@
     if (!family) return;
     $('familyEvalRows').innerHTML = familyGroups().map((group) => {
       const programs = groupRows(group.rows).map((item) => `${item.program}: ${item.rows.length}회`);
-      const fields = state.familyFields[group.name] ||= { activityText: programs.map((item) => `- ${item}`).join('\n'), evaluation: `${group.name}은 ${group.rows.length}회 활동했으며, 봉사자 연인원 ${fmt(group.volunteer)}명이 참여했음.${group.target ? ` 대상자 ${fmt(group.target)}명에게 서비스를 제공했음.` : ''}`, households: '' };
+      const fields = state.familyFields[group.name] ||= { activityText: programs.map((item) => `- ${item}`).join('\n'), evaluation: `${group.name}은 ${group.rows.length}회 활동했으며, 봉사자 연인원 ${fmt(group.volunteer)}명이 참여했음.${group.target ? ` 대상자 ${fmt(group.target)}명에게 서비스를 제공했음.` : ''}`, households: String(group.rows.reduce((sum, row) => sum + (row.households || 0), 0) || '') };
       return `<div class="family-eval-card" data-family-name="${esc(group.name)}"><h4>${esc(group.name)}</h4><label>가정 수 (자료에 있을 때만)<input type="number" min="0" data-family-field="households" value="${esc(fields.households)}"></label><label>주요 활동 내용<textarea rows="3" data-family-field="activityText">${esc(fields.activityText)}</textarea></label><label>단체별 평가<textarea rows="3" data-family-field="evaluation">${esc(fields.evaluation)}</textarea></label></div>`;
     }).join('');
-    $('familyEvalRows').querySelectorAll('[data-family-name]').forEach((card) => card.querySelectorAll('[data-family-field]').forEach((input) => input.addEventListener('input', () => { state.familyFields[card.dataset.familyName][input.dataset.familyField] = input.value; })));
+    $('familyEvalRows').querySelectorAll('[data-family-name]').forEach((card) => card.querySelectorAll('[data-family-field]').forEach((input) => input.addEventListener('input', () => { state.familyFields[card.dataset.familyName][input.dataset.familyField] = input.value; queueSave(); })));
   }
   function renderPhotos() {
     $('photoGroups').innerHTML = state.groups.map((g, i) => {
@@ -319,11 +370,11 @@
     }).join('');
     $('photoGroups').querySelectorAll('.photo-card').forEach((card) => {
       const key = card.dataset.photoKey; const p = state.photoCards[key];
-      card.querySelectorAll('[data-photo-field]').forEach((input) => input.addEventListener('input', () => { p[input.dataset.photoField] = input.value; }));
-      const addPhotos = (files) => { if (!files.every(photoFile)) { status('사진은 JPG, PNG, WEBP 파일만 넣어 주세요.', true); return; } p.files.push(...files); renderPhotos(); };
+      card.querySelectorAll('[data-photo-field]').forEach((input) => input.addEventListener('input', () => { p[input.dataset.photoField] = input.value; queueSave(); }));
+      const addPhotos = (files) => { if (!files.every(photoFile)) { status('사진은 JPG, PNG, WEBP 파일만 넣어 주세요.', true); return; } p.files.push(...files); renderPhotos(); queueSave(); };
       card.querySelector('[data-photo-file]').addEventListener('change', (event) => addPhotos([...event.target.files]));
       setupDropTarget(card.querySelector('.photo-dropzone'), photoFile, addPhotos, '사진은 JPG, PNG, WEBP 파일만 넣어 주세요.');
-      card.querySelectorAll('[data-remove-photo]').forEach((button) => button.addEventListener('click', () => { p.files.splice(Number(button.dataset.removePhoto), 1); renderPhotos(); }));
+      card.querySelectorAll('[data-remove-photo]').forEach((button) => button.addEventListener('click', () => { p.files.splice(Number(button.dataset.removePhoto), 1); renderPhotos(); queueSave(); }));
     });
   }
 
@@ -331,13 +382,19 @@
   async function stored(mode, action) { const database = await db(); return new Promise((resolve, reject) => { const tx = database.transaction(STORE, mode); const req = action(tx.objectStore(STORE)); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); tx.oncomplete = () => database.close(); tx.onerror = () => { database.close(); reject(tx.error); }; }); }
   const packed = (files) => files.map((f) => ({ name: f.name, type: f.type, lastModified: f.lastModified, blob: f.slice(0, f.size, f.type) }));
   const unpack = (files) => (files || []).map((f) => new File([f.blob], f.name, { type: f.type, lastModified: f.lastModified }));
-  async function saveWork() {
+  async function saveWork(quiet = false) {
     if (!state.rows.length) return;
+    clearTimeout(autoSaveTimer);
     try {
       const id = state.workId || `annual-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      state.workId = id;
       const photos = Object.fromEntries(Object.entries(state.photoCards).map(([k, v]) => [k, { title: v.title, dates: v.dates, description: v.description, files: packed(v.files) }]));
-      await stored('readwrite', (s) => s.put({ id, name: clean($('workName').value) || `${year()} ${$('programName').value} 추진결과`, savedAt: new Date().toISOString(), year: year(), program: $('programName').value, operationFiles: packed(state.operationFiles), ledgerFiles: packed(state.ledgerFiles), priorFiles: packed(state.priorFiles), edits: state.rows.map(({ id: rowId, group, program, place, volunteer, target, targetKnown, material }) => ({ id: rowId, group, program, place, volunteer, target, targetKnown, material })), photos, familyFields: state.familyFields, texts: { goal: $('goal').value, achievement: $('achievement').value, challenge: $('challenge').value, future: $('future').value, overallEvaluation: $('overallEvaluation').value } }));
-      state.workId = id; status('현재 작업과 엑셀·사진을 이 기기에 저장했습니다.'); renderSaved();
+      const record = { id, name: clean($('workName').value) || `${year()} ${$('programName').value} 추진결과`, savedAt: new Date().toISOString(), year: year(), program: $('programName').value, operationFiles: packed(state.operationFiles), ledgerFiles: packed(state.ledgerFiles), priorFiles: packed(state.priorFiles), edits: state.rows.map(({ id: rowId, group, program, place, volunteer, target, targetKnown, households, material }) => ({ id: rowId, group, program, place, volunteer, target, targetKnown, households, material })), photos, familyFields: state.familyFields, texts: { goal: $('goal').value, achievement: $('achievement').value, challenge: $('challenge').value, future: $('future').value, overallEvaluation: $('overallEvaluation').value } };
+      savePending = savePending.catch(() => {}).then(() => stored('readwrite', (s) => s.put(record)));
+      await savePending;
+      localStorage.setItem(LAST_WORK, id);
+      if (!quiet) status('현재 작업과 엑셀·사진을 이 기기에 저장했습니다.');
+      renderSaved();
     } catch (error) { status(`저장하지 못했습니다: ${error.message}`, true); }
   }
   async function renderSaved() {
@@ -345,10 +402,11 @@
       const works = (await stored('readonly', (s) => s.getAll())).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
       $('savedList').innerHTML = works.length ? works.map((w) => `<div class="saved-item"><div><b>${esc(w.name)}</b><small>${new Date(w.savedAt).toLocaleString('ko-KR')} · ${w.year}년</small></div><div><button data-load="${esc(w.id)}">불러오기</button><button data-delete="${esc(w.id)}">삭제</button></div></div>`).join('') : '저장한 작업이 없습니다.';
       $('savedList').querySelectorAll('[data-load]').forEach((b) => b.addEventListener('click', () => loadWork(b.dataset.load)));
-      $('savedList').querySelectorAll('[data-delete]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('이 작업을 이 기기에서 삭제할까요?')) return; await stored('readwrite', (s) => s.delete(b.dataset.delete)); renderSaved(); }));
+      $('savedList').querySelectorAll('[data-delete]').forEach((b) => b.addEventListener('click', async () => { if (!confirm('이 작업을 이 기기에서 삭제할까요?')) return; await stored('readwrite', (s) => s.delete(b.dataset.delete)); if (localStorage.getItem(LAST_WORK) === b.dataset.delete) localStorage.removeItem(LAST_WORK); renderSaved(); }));
     } catch (error) { $('savedList').textContent = `저장한 작업을 읽지 못했습니다: ${error.message}`; }
   }
-  async function loadWork(id) {
+  async function loadWork(id, quiet = false) {
+    loadingWork = true;
     try {
       const w = await stored('readonly', (s) => s.get(id)); if (!w) throw new Error('저장한 작업을 찾지 못했습니다.');
       state.workId = w.id; state.operationFiles = unpack(w.operationFiles); state.ledgerFiles = unpack(w.ledgerFiles); state.priorFiles = unpack(w.priorFiles);
@@ -360,10 +418,54 @@
       state.groups = groupRows(state.rows);
       state.photoCards = Object.fromEntries(Object.entries(w.photos || {}).map(([k, v]) => [k, { ...v, files: unpack(v.files) }]));
       state.familyFields = w.familyFields || {};
-      for (const [k, v] of Object.entries(w.texts || {})) if ($(k)) $(k).value = v;
-      render(); status(`‘${w.name}’ 작업을 다시 열었습니다.`);
+      for (const [k, v] of Object.entries(w.texts || {})) if ($(k) && !(k === 'goal' && !v && state.priorStats?.goals?.length)) $(k).value = v;
+      render(); localStorage.setItem(LAST_WORK, id);
+      if (!quiet) status(`‘${w.name}’ 작업을 다시 열었습니다.`);
     } catch (error) { status(`작업을 열지 못했습니다: ${error.message}`, true); }
+    finally { loadingWork = false; }
   }
+  async function restoreLastWork() {
+    const id = localStorage.getItem(LAST_WORK);
+    if (id) await loadWork(id, true);
+  }
+  const blobData = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  const fileData = async (files) => Promise.all((files || []).map(async (file) => ({ name: file.name, type: file.type, lastModified: file.lastModified, data: await blobData(file.blob) })));
+  function dataFiles(files) {
+    return (files || []).map((file) => {
+      if (!/^data:[^,]*;base64,/.test(file.data || '')) throw new Error('작업 파일 속 사진이나 엑셀을 읽지 못했습니다.');
+      const binary = atob(file.data.split(',')[1]); const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return { name: file.name, type: file.type, lastModified: file.lastModified, blob: new Blob([bytes], { type: file.type }) };
+    });
+  }
+  async function exportWork() {
+    if (!state.rows.length) { status('먼저 운영현황 엑셀을 올려 주세요.', true); return; }
+    await saveWork(true);
+    const record = await stored('readonly', (store) => store.get(state.workId));
+    if (!record) { status('작업 파일을 만들지 못했습니다. 저장 상태를 확인해 주세요.', true); return; }
+    const project = { ...record, format: 'volunteer-annual-results-v1', operationFiles: await fileData(record.operationFiles), ledgerFiles: await fileData(record.ledgerFiles), priorFiles: await fileData(record.priorFiles), photos: {} };
+    for (const [key, photo] of Object.entries(record.photos || {})) project.photos[key] = { ...photo, files: await fileData(photo.files) };
+    offerDownload(new Blob([JSON.stringify(project)], { type: 'application/json' }), `${year()}_${$('programName').value}_작업파일.json`);
+    status('작업 파일을 내려받았습니다. 다른 컴퓨터에서 다시 불러올 수 있습니다.');
+  }
+  async function importWork(file) {
+    try {
+      const project = JSON.parse(await file.text());
+      if (project.format !== 'volunteer-annual-results-v1' || !Array.isArray(project.operationFiles)) throw new Error('이 웹앱의 작업 파일이 아닙니다.');
+      const id = `annual-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const record = { ...project, id, operationFiles: dataFiles(project.operationFiles), ledgerFiles: dataFiles(project.ledgerFiles), priorFiles: dataFiles(project.priorFiles), photos: {} };
+      for (const [key, photo] of Object.entries(project.photos || {})) record.photos[key] = { ...photo, files: dataFiles(photo.files) };
+      delete record.format;
+      await stored('readwrite', (store) => store.put(record));
+      await loadWork(id);
+      renderSaved();
+    } catch (error) { status(`작업 파일을 열지 못했습니다: ${error.message}`, true); }
+  }
+  $('workExport').addEventListener('click', () => { void exportWork().catch((error) => status(`작업 파일을 만들지 못했습니다: ${error.message}`, true)); });
+  $('workImport').addEventListener('change', (event) => { const file = event.target.files[0]; if (file) void importWork(file); event.target.value = ''; });
   async function renderInspectionWorks() {
     try {
       if (!indexedDB.databases) return;
@@ -389,14 +491,15 @@
     if (!files.length) return;
     if (!files.every(id === 'priorFiles' ? priorFile : spreadsheetFile)) { status(id === 'priorFiles' ? '전년도 자료는 한글 또는 엑셀 파일을 넣어 주세요.' : '엑셀 파일은 XLS, XLSX, XLSM 형식만 넣어 주세요.', true); return; }
     const hadRows = state.rows.length > 0;
-    state[id] = files; state.workId = null;
+    state[id] = files;
+    if (id === 'operationFiles') state.workId = null;
     if (id === 'operationFiles') {
       const names = files.map((f) => f.name).join(' ');
       $('programName').value = /가족봉사단/.test(names) && !/전문봉사단/.test(names) ? '가족봉사단' : /전문봉사단/.test(names) && !/가족봉사단/.test(names) ? '전문봉사단' : '봉사단';
     }
     renderFileLists();
     status(`${files.map(fileInfo).join(' · ')} 선택됨`);
-    analyze({ retainText: hadRows, retainPhotos: hadRows });
+    analyze({ retainText: hadRows && id !== 'operationFiles', retainPhotos: hadRows && id !== 'operationFiles' });
   }
   for (const id of ['operationFiles', 'ledgerFiles', 'priorFiles']) {
     $(id).addEventListener('change', (event) => { applySpreadsheetFiles(id, [...event.target.files]); event.target.value = ''; });
@@ -404,10 +507,13 @@
   }
   $('reportYear').addEventListener('change', () => analyze({ retainText: true, retainPhotos: true }));
   $('programName').addEventListener('change', renderFamilyFields);
-  $('saveButton').addEventListener('click', saveWork);
+  $('saveButton').addEventListener('click', () => saveWork(false));
   $('reportDownload').addEventListener('click', () => downloadHwpx('report'));
   $('detailDownload').addEventListener('click', () => downloadHwpx('detail'));
-  renderSaved(); renderInspectionWorks();
+  for (const id of ['goal', 'achievement', 'challenge', 'future', 'overallEvaluation', 'workName']) $(id).addEventListener('input', queueSave);
+  $('programName').addEventListener('change', queueSave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.rows.length) void saveWork(true); });
+  renderSaved(); renderInspectionWorks(); restoreLastWork();
 
   // HWPX output is built in the browser so uploaded spreadsheets and photos stay on this device.
   const elements = (root, local) => [...root.getElementsByTagName('*')].filter((e) => e.localName === local);
@@ -639,6 +745,80 @@
     fillPreviousYear(xml, total, spent);
     await addFamilyPhotos(xml, zip, manifest);
   }
+  async function buildFamilyDetail(group) {
+    const key = familyTemplate(group.name);
+    const response = await fetch(`templates/family-detail-${key}.hwpx`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`${familyLabel(group.name)} 원본 표를 가져오지 못했습니다.`);
+    const zip = await JSZip.loadAsync(await response.arrayBuffer());
+    const xml = await xmlFile(zip, 'Contents/section0.xml');
+    const table = tables(xml).find((item) => allText(item).includes('{{D_MONTH}}'));
+    if (!table) throw new Error('단체별 추진내역 표를 찾지 못했습니다.');
+    const master = elements(table, 'tr').find((row) => allText(row).includes('{{D_MONTH}}'));
+    const emptyMaster = elements(table, 'tr').find((row) => allText(row).includes('{{D_EMPTY_MONTH}}'));
+    if (!emptyMaster) throw new Error('빈 달의 원본 표를 찾지 못했습니다.');
+    const total = elements(table, 'tr').at(-1);
+    const parent = master.parentNode;
+    const narrow = key === 'nonsani';
+    const cols = { place: 2, program: narrow ? 3 : 4, material: narrow ? 6 : 7 };
+    const rows = [];
+    for (let month = 1; month <= 12; month++) {
+      const matches = group.rows.filter((row) => row.date.getMonth() + 1 === month);
+      rows.push(...(matches.length ? matches.map((row) => ({ month, row })) : [{ month, row: null }]));
+    }
+    let heightTotal = 0;
+    for (const [index, { month, row }] of rows.entries()) {
+      const clone = (row ? master : emptyMaster).cloneNode(true);
+      if (!row) replaceTokens(clone, { D_EMPTY_MONTH: month });
+      const date = row ? `${dateLabel(row.date)}(${['일', '월', '화', '수', '목', '금', '토'][row.date.getDay()]})` : '';
+      const time = row?.time ? `${row.time.match(/\d{1,2}:\d{2}/)?.[0] || ''}~` : '';
+      if (row) {
+        replaceTokens(clone, { D_MONTH: month, D_DATE: '', D_PLACE: '', D_PROGRAM: '', D_VOL: row.volunteer || '', D_TARGET: row.targetKnown ? row.target : '-', D_MATERIAL: '', D_AMOUNT: row.amount ? thousandWon(row.amount) : '-' });
+        writeCellLines(cellInRow(clone, 1), [date, time].filter(Boolean), 99);
+        writeCellLines(cellInRow(clone, cols.place), row.place || '', narrow ? 7 : 8);
+        writeCellLines(cellInRow(clone, cols.program), row.program || '', narrow ? 13 : 14);
+        writeCellLines(cellInRow(clone, cols.material), row.material || '', 10);
+      }
+      elements(clone, 'cellAddr').forEach((addr) => addr.setAttribute('rowAddr', String(index + 2)));
+      const height = row ? Math.max(3300, 950 * Math.max(2, Math.ceil(row.place.length / (narrow ? 7 : 8)), Math.ceil(row.program.length / (narrow ? 13 : 14)), Math.ceil((row.material || '').length / 10))) : Number(elements(emptyMaster, 'cellSz')[0]?.getAttribute('height') || 2400);
+      elements(clone, 'cellSz').forEach((size) => size.setAttribute('height', String(height)));
+      heightTotal += height;
+      parent.insertBefore(clone, master);
+    }
+    master.remove(); emptyMaster.remove();
+    elements(total, 'cellAddr').forEach((addr) => addr.setAttribute('rowAddr', String(rows.length + 2)));
+    table.setAttribute('rowCnt', String(rows.length + 3));
+    const headerHeights = elements(table, 'tr').slice(0, 2).map((row) => Number(elements(row, 'cellSz')[0]?.getAttribute('height') || 0));
+    const totalHeight = Number(elements(total, 'cellSz')[0]?.getAttribute('height') || 0);
+    elements(table, 'sz')[0].setAttribute('height', String(headerHeights.reduce((a, b) => a + b, 0) + heightTotal + totalHeight));
+    replaceTokens(xml, { YEAR: year(), GROUP: group.name, D_TOTAL: fmt(group.spent) });
+    zip.file('Contents/section0.xml', new XMLSerializer().serializeToString(xml));
+    zip.file('Contents/content.hpf', (await zip.file('Contents/content.hpf').async('string')).replaceAll('{{YEAR}}', String(year())).replaceAll('{{GROUP}}', group.name));
+    zip.file('Preview/PrvText.txt', `${year()}년 ${group.name} 운영 추진 결과`);
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  }
+  function offerDownload(blob, name) {
+    const url = URL.createObjectURL(blob); const link = document.createElement('a');
+    link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  async function downloadFamilyDetail(name, button) {
+    const group = familyGroups().find((item) => item.name === name);
+    if (!group) return;
+    button.disabled = true;
+    try { offerDownload(await buildFamilyDetail(group), `${year()}_${group.name}_운영추진내역.hwpx`); status(`${familyLabel(group.name)} 추진내역을 내려받았습니다.`); }
+    catch (error) { status(`추진내역을 만들지 못했습니다: ${error.message}`, true); }
+    finally { button.disabled = false; }
+  }
+  $('familyAllDownload').addEventListener('click', async () => {
+    const button = $('familyAllDownload'); button.disabled = true;
+    try {
+      const zip = new JSZip();
+      for (const group of familyGroups()) zip.file(`${year()}_${group.name}_운영추진내역.hwpx`, await buildFamilyDetail(group));
+      offerDownload(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), `${year()}_가족봉사단별_운영추진내역.zip`);
+      status(`${familyGroups().length}개 가족봉사단 추진내역을 한 번에 내려받았습니다.`);
+    } catch (error) { status(`단체별 파일을 만들지 못했습니다: ${error.message}`, true); }
+    finally { button.disabled = false; }
+  });
   function xmlFile(zip, path) { return zip.file(path).async('string').then((s) => { const doc = new DOMParser().parseFromString(s, 'application/xml'); if (doc.getElementsByTagName('parsererror').length) throw new Error('한글 서식 XML을 읽지 못했습니다.'); return doc; }); }
   async function downloadHwpx(kind) {
     if (!state.rows.length) return;
@@ -649,6 +829,7 @@
       const response = await fetch(`templates/${file}`, { cache: 'no-store' }); if (!response.ok) throw new Error('한글 서식을 가져오지 못했습니다.');
       const zip = await JSZip.loadAsync(await response.arrayBuffer()); const xml = await xmlFile(zip, 'Contents/section0.xml');
       const t = totals(state.rows), spent = reportedSpent();
+      if (isFamily) zip.file('Contents/content.hpf', (await zip.file('Contents/content.hpf').async('string')).replaceAll('{{YEAR}}', String(year())));
       const summaryParts = [];
       if (state.ledgerSpent !== null) summaryParts.push(`집행장부 합계: ${fmt(state.ledgerSpent)}원`);
       if (state.declared?.amount && state.declared.amount !== state.ledgerSpent) summaryParts.push(`운영현황 상단 합계: ${fmt(state.declared.amount)}원`);

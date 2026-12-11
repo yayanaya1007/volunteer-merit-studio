@@ -18,3 +18,9 @@
 .family-eval-card h4{margin:0 0 10px;font-size:14px}
 .family-eval-card label,.wide-field{display:block;font-size:13px;font-weight:700;margin-top:10px}
 .family-eval-card textarea,.family-eval-card input,.wide-field textarea{display:block;width:100%;border:1px solid #d2e2e3;border-radius:8px;padding:10px;margin-top:6px;font:inherit;line-height:1.5}
+.family-downloads{margin-top:20px;padding:18px;border:1px solid #dce8e9;border-radius:12px;background:#f8fbfb}
+.family-downloads h3{margin:0 0 6px}
+.family-downloads p{margin:0 0 14px;color:#536b75;font-size:13px}
+.family-downloads .action-row{margin-bottom:12px}
+.project-import{display:inline-flex;align-items:center;gap:8px;border:1px solid #d2e2e3;border-radius:8px;padding:9px 12px;background:#fff;font-weight:700;cursor:pointer}
+.project-import input{max-width:190px}

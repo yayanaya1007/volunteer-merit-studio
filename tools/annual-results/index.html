@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#142f42">
   <title>연간 추진결과표 작성</title>
   <meta name="description" content="운영현황 엑셀과 집행장부, 활동사진으로 연간 추진결과보고서와 추진내역을 작성합니다.">
-  <link rel="stylesheet" href="styles.css?v=20261208-5">
+  <link rel="stylesheet" href="styles.css?v=20261211-1">
   <script defer src="../../vendor/xlsx.full.min.js"></script>
   <script defer src="../../vendor/jszip.min.js"></script>
-  <script defer src="app.js?v=20261208-6"></script>
+  <script defer src="app.js?v=20261211-6"></script>
 </head>
 <body>
   <header class="topbar">
@@ -19,19 +19,19 @@
   <main>
     <section class="hero"><p class="eyebrow">한 해의 활동을 한눈에</p><h1>엑셀을 올리고<br>연간 결과를 만드세요</h1><p>운영현황에서 활동일·장소·프로그램·인원을 읽습니다. 집행장부를 올리면 예산과 집행액도 대조합니다. 사진은 활동별로 골라 넣을 수 있습니다.</p><div class="steps"><span>① 엑셀 올리기</span><span>② 활동·사진 확인</span><span>③ 한글 파일 받기</span></div></section>
 
-    <section class="card" aria-labelledby="savedTitle"><div class="section-heading"><span class="number">↻</span><div><h2 id="savedTitle">저장한 작업</h2><p>이 기기에 저장한 엑셀·사진·수정 내용을 다시 엽니다.</p></div></div><div id="savedList" class="saved-list">저장한 작업을 확인하고 있습니다.</div><div id="inspectionWorks" class="inspection-works"></div></section>
+    <section class="card" aria-labelledby="savedTitle"><div class="section-heading"><span class="number">↻</span><div><h2 id="savedTitle">저장한 작업</h2><p>작성 중인 내용을 자동 저장하고, 이 웹앱을 다시 열면 이어서 보여 줍니다. 다른 컴퓨터로 옮길 때는 작업 파일을 사용하세요.</p></div></div><div id="savedList" class="saved-list">저장한 작업을 확인하고 있습니다.</div><div class="action-row"><button id="workExport" type="button">작업 파일 내려받기</button><label class="project-import">작업 파일 불러오기<input id="workImport" type="file" accept=".json,application/json"></label></div><div id="inspectionWorks" class="inspection-works"></div></section>
 
     <section class="card" aria-labelledby="uploadTitle"><div class="section-heading"><span class="number">01</span><div><h2 id="uploadTitle">파일을 넣어 주세요</h2><p>각 칸에 파일을 끌어다 놓거나 클릭해서 선택하세요. 엑셀을 고치셨다면 새 파일을 다시 넣어 주세요.</p></div></div><div class="upload-grid">
       <label class="dropzone" data-dropzone="operationFiles"><strong>운영현황 엑셀</strong><small>활동일, 단체, 프로그램, 장소, 인원을 읽습니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="operationFiles" aria-live="polite"></span><input id="operationFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
       <label class="dropzone" data-dropzone="ledgerFiles"><strong>집행장부 엑셀</strong><small>예산액과 총 집행액을 확인합니다. 선택 사항입니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="ledgerFiles" aria-live="polite"></span><input id="ledgerFiles" type="file" accept=".xls,.xlsx,.xlsm" multiple></label>
-      <label class="dropzone" data-dropzone="priorFiles"><strong>전년도 자료</strong><small>작년 결과보고서 한글 파일 또는 운영현황 엑셀을 넣어 주세요. 전년도 비교표를 만드는 데 필요합니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="priorFiles" aria-live="polite"></span><input id="priorFiles" type="file" accept=".hwp,.hwpx,.xls,.xlsx,.xlsm"></label>
+      <label class="dropzone" data-dropzone="priorFiles"><strong>전년도 자료</strong><small>작년 연간 결과보고서 한글 파일을 넣어 주세요. 단체별 추진내역 파일도 함께 넣을 수 있습니다. 전년도 비교표를 만드는 데 필요합니다.</small><span class="drop-hint">여기에 끌어다 놓기 또는 클릭해서 선택</span><span class="selected-files" data-file-list="priorFiles" aria-live="polite"></span><input id="priorFiles" type="file" accept=".hwp,.hwpx,.xls,.xlsx,.xlsm" multiple></label>
     </div><p id="priorGuide" class="notice" role="status">전년도 비교표를 만들려면 2025년 결과보고서 한글 파일이나 2025년 운영현황 엑셀을 넣어 주세요.</p><div class="options"><label>보고 연도 <input id="reportYear" type="number" min="2000" max="2100" value="2026"></label><label>사업명 <input id="programName" value="전문봉사단"></label></div><p id="status" class="status" role="status">운영현황 엑셀을 선택해 주세요.</p></section>
 
     <section id="results" hidden>
       <section class="card"><div class="section-heading"><span class="number">02</span><div><h2>연간 실적 확인</h2><p>같은 단체의 같은 프로그램을 모았습니다. 활동일은 운영현황을 기준으로 합니다.</p></div></div><div id="metrics" class="metrics"></div><div id="warnings"></div><div id="activityTable" class="table-scroll"></div></section>
       <section class="card"><div class="section-heading"><span class="number">03</span><div><h2>활동별 사진</h2><p>사진은 원하는 활동에 직접 고릅니다. 교육활동이 없으면 해당 항목도 만들지 않습니다.</p></div></div><div id="photoGroups" class="photo-groups"></div></section>
-      <section class="card"><div class="section-heading"><span class="number">04</span><div><h2>보고서 문장</h2><p>원본의 평가 항목을 채웁니다. 엑셀에서 확인되지 않는 판단은 직접 고쳐 주세요.</p></div></div><div class="text-fields"><label>사업의 목표<textarea id="goal" rows="3" placeholder="목표를 한 줄씩 입력해 주세요."></textarea></label></div><div id="standardFields" class="text-fields"><label>성과<textarea id="achievement" rows="4"></textarea></label><label>아쉬웠던 점<textarea id="challenge" rows="3"></textarea></label><label>발전방향<textarea id="future" rows="3"></textarea></label></div><div id="familyFields" hidden><h3>단체별 평가</h3><div id="familyEvalRows" class="family-eval-rows"></div><label class="wide-field">전체 평가<textarea id="overallEvaluation" rows="4"></textarea></label></div></section>
-      <section class="card actions"><div class="section-heading"><span class="number">05</span><div><h2>저장하고 내려받기</h2><p>결과보고서와 운영 추진내역을 각각 한글 파일로 받습니다.</p></div></div><div class="action-row"><label>작업 이름 <input id="workName" placeholder="예: 2026 전문봉사단 추진결과"></label><button id="saveButton" type="button">현재 작업 저장</button><button id="reportDownload" type="button" class="primary">결과보고서 HWPX 다운로드</button><button id="detailDownload" type="button" class="primary">추진내역 HWPX 다운로드</button></div></section>
+      <section class="card"><div class="section-heading"><span class="number">04</span><div><h2>보고서 문장</h2><p>원본의 평가 항목을 채웁니다. 엑셀에서 확인되지 않는 판단은 직접 고쳐 주세요.</p></div></div><div class="text-fields"><label>사업의 목표 (전년도 문구를 초안으로 가져옵니다)<textarea id="goal" rows="3" placeholder="목표를 한 줄씩 입력해 주세요."></textarea></label></div><div id="standardFields" class="text-fields"><label>성과<textarea id="achievement" rows="4"></textarea></label><label>아쉬웠던 점<textarea id="challenge" rows="3"></textarea></label><label>발전방향<textarea id="future" rows="3"></textarea></label></div><div id="familyFields" hidden><h3>단체별 평가</h3><div id="familyEvalRows" class="family-eval-rows"></div><label class="wide-field">전체 평가<textarea id="overallEvaluation" rows="4"></textarea></label></div></section>
+      <section class="card actions"><div class="section-heading"><span class="number">05</span><div><h2>저장하고 내려받기</h2><p>결과보고서와 운영 추진내역을 각각 한글 파일로 받습니다. 가족봉사단은 단체별 추진내역도 따로 받을 수 있습니다.</p></div></div><div class="action-row"><label>작업 이름 <input id="workName" placeholder="예: 2026 전문봉사단 추진결과"></label><button id="saveButton" type="button">현재 작업 저장</button><button id="reportDownload" type="button" class="primary">결과보고서 HWPX 다운로드</button><button id="detailDownload" type="button" class="primary">추진내역 HWPX 다운로드</button></div><div id="familyDownloads" class="family-downloads" hidden><h3>가족봉사단별 추진내역</h3><p>2025년 단체별 원본 표에 2026년 운영현황의 활동을 넣습니다. 활동재료를 모르는 칸은 위 표에서 확인해 주세요.</p><div id="familyDownloadButtons" class="action-row"></div><button id="familyAllDownload" type="button">단체별 파일 한 번에 받기</button></div></section>
     </section>
     <footer>숫자와 활동 내용은 올린 파일에서만 읽습니다. 사진은 선택한 활동에만 넣습니다. 저장한 작업은 이 브라우저에 남습니다.</footer>
   </main>
