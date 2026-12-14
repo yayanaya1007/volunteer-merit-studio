@@ -523,6 +523,11 @@
   const allText = (root) => elements(root, 't').map((e) => e.textContent).join(' ');
   const replaceTokens = (root, values) => { for (const t of elements(root, 't')) for (const [key, value] of Object.entries(values)) t.textContent = t.textContent.replaceAll(`{{${key}}}`, String(value ?? '')); };
   const removeParagraph = (node) => { let p = node; while (p && p.localName !== 'p') p = p.parentNode; if (p?.parentNode) p.parentNode.removeChild(p); };
+  const clearPicture = (picture) => {
+    const blank = picture.ownerDocument.createElementNS(picture.namespaceURI, `${picture.prefix || 'hp'}:t`);
+    blank.textContent = ' ';
+    picture.parentNode.replaceChild(blank, picture);
+  };
   const tables = (root) => elements(root, 'tbl');
   function cellInRow(row, column) {
     return elements(row, 'tc').find((cell) => elements(cell, 'cellAddr')[0]?.getAttribute('colAddr') === String(column));
@@ -632,7 +637,7 @@
         const pics = elements(blocks[1], 'pic');
         for (let j = 0; j < pics.length; j++) {
           const file = card.files[k + j];
-          if (!file) { removeParagraph(pics[j]); continue; }
+          if (!file) { clearPicture(pics[j]); continue; }
           const size = elements(pics[j], 'curSz')[0];
           const ratio = Number(size?.getAttribute('width')) / Number(size?.getAttribute('height')) || 2;
           const blob = await photoJpeg(file, ratio); if (!blob) throw new Error('사진을 읽지 못했습니다.');
@@ -699,7 +704,7 @@
         const pics = elements(blocks[1], 'pic');
         for (let i = 0; i < pics.length; i++) {
           const file = activities[at + Math.floor(i / 4)]?.files[i % 4];
-          if (!file) { removeParagraph(pics[i]); continue; }
+          if (!file) { clearPicture(pics[i]); continue; }
           const size = elements(pics[i], 'curSz')[0];
           const ratio = Number(size?.getAttribute('width')) / Number(size?.getAttribute('height')) || 2;
           const blob = await photoJpeg(file, ratio); if (!blob) throw new Error('사진을 읽지 못했습니다.');
