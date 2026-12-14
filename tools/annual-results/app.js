@@ -347,7 +347,8 @@
     const family = /가족봉사단/.test($('programName').value) && state.rows.length > 0;
     $('familyDownloads').hidden = !family;
     if (!family) return;
-    $('familyDownloadButtons').innerHTML = familyGroups().map((group) => `<button type="button" data-family-download="${esc(group.name)}">${esc(familyLabel(group.name))} 추진내역 HWPX 다운로드</button>`).join('');
+    $('familyDownloadButtons').innerHTML = familyGroups().map((group) => `<button type="button" data-family-preview="${esc(group.name)}">${esc(familyLabel(group.name))} 미리보기</button><button type="button" data-family-download="${esc(group.name)}">${esc(familyLabel(group.name))} 추진내역 HWPX 다운로드</button>`).join('');
+    $('familyDownloadButtons').querySelectorAll('[data-family-preview]').forEach((button) => button.addEventListener('click', () => downloadFamilyDetail(button.dataset.familyPreview, button, true)));
     $('familyDownloadButtons').querySelectorAll('[data-family-download]').forEach((button) => button.addEventListener('click', () => downloadFamilyDetail(button.dataset.familyDownload, button)));
   }
   function renderFamilyFields() {
@@ -510,6 +511,8 @@
   $('saveButton').addEventListener('click', () => saveWork(false));
   $('reportDownload').addEventListener('click', () => downloadHwpx('report'));
   $('detailDownload').addEventListener('click', () => downloadHwpx('detail'));
+  $('reportPreview').addEventListener('click', () => downloadHwpx('report', true));
+  $('detailPreview').addEventListener('click', () => downloadHwpx('detail', true));
   for (const id of ['goal', 'achievement', 'challenge', 'future', 'overallEvaluation', 'workName']) $(id).addEventListener('input', queueSave);
   $('programName').addEventListener('change', queueSave);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && state.rows.length) void saveWork(true); });
@@ -794,18 +797,27 @@
     zip.file('Contents/section0.xml', new XMLSerializer().serializeToString(xml));
     zip.file('Contents/content.hpf', (await zip.file('Contents/content.hpf').async('string')).replaceAll('{{YEAR}}', String(year())).replaceAll('{{GROUP}}', group.name));
     zip.file('Preview/PrvText.txt', `${year()}년 ${group.name} 운영 추진 결과`);
-    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+    return generateHwpx(zip);
+  }
+  function generateHwpx(zip) {
+    zip.file('mimetype', 'application/hwp+zip', { compression: 'STORE' });
+    zip.forEach((name, file) => { if (!file.dir) file.unixPermissions = 0o100600; });
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', platform: 'UNIX' });
   }
   function offerDownload(blob, name) {
     const url = URL.createObjectURL(blob); const link = document.createElement('a');
     link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
-  async function downloadFamilyDetail(name, button) {
+  async function downloadFamilyDetail(name, button, preview = false) {
     const group = familyGroups().find((item) => item.name === name);
     if (!group) return;
     button.disabled = true;
-    try { offerDownload(await buildFamilyDetail(group), `${year()}_${group.name}_운영추진내역.hwpx`); status(`${familyLabel(group.name)} 추진내역을 내려받았습니다.`); }
+    try {
+      const blob = await buildFamilyDetail(group);
+      if (preview) { await showHwpxPreview(blob, `${year()} ${group.name} 추진내역`); status(`${familyLabel(group.name)} 추진내역 미리보기를 열었습니다.`); }
+      else { offerDownload(blob, `${year()}_${group.name}_운영추진내역.hwpx`); status(`${familyLabel(group.name)} 추진내역을 내려받았습니다.`); }
+    }
     catch (error) { status(`추진내역을 만들지 못했습니다: ${error.message}`, true); }
     finally { button.disabled = false; }
   }
@@ -820,9 +832,68 @@
     finally { button.disabled = false; }
   });
   function xmlFile(zip, path) { return zip.file(path).async('string').then((s) => { const doc = new DOMParser().parseFromString(s, 'application/xml'); if (doc.getElementsByTagName('parsererror').length) throw new Error('한글 서식 XML을 읽지 못했습니다.'); return doc; }); }
-  async function downloadHwpx(kind) {
+  let previewUrls = [];
+  function clearPreviewUrls() { previewUrls.forEach((url) => URL.revokeObjectURL(url)); previewUrls = []; }
+  $('previewClose').addEventListener('click', () => $('hwpxPreview').close());
+  $('hwpxPreview').addEventListener('close', clearPreviewUrls);
+  async function showHwpxPreview(blob, title) {
+    clearPreviewUrls();
+    const zip = await JSZip.loadAsync(blob);
+    const section = await xmlFile(zip, 'Contents/section0.xml');
+    const manifest = await xmlFile(zip, 'Contents/content.hpf');
+    const imageItems = new Map(elements(manifest, 'item').map((item) => [item.getAttribute('id'), item]));
+    const imageCache = new Map();
+    async function pictures(node) {
+      const html = [];
+      for (const pic of elements(node, 'pic')) {
+        const id = elements(pic, 'img')[0]?.getAttribute('binaryItemIDRef');
+        const item = imageItems.get(id), href = item?.getAttribute('href');
+        if (!href || !/^BinData\/[\w.-]+$/.test(href) || !zip.file(href)) continue;
+        if (!imageCache.has(id)) {
+          const file = new Blob([await zip.file(href).async('uint8array')], { type: item.getAttribute('media-type') || 'image/jpeg' });
+          const url = URL.createObjectURL(file); previewUrls.push(url); imageCache.set(id, url);
+        }
+        html.push(`<img src="${imageCache.get(id)}" alt="활동 사진">`);
+      }
+      return html.join('');
+    }
+    async function cellHtml(cell) {
+      const paragraphs = elements(cell, 'p');
+      const lines = await Promise.all(paragraphs.map(async (p) => `${esc(elements(p, 't').map((t) => t.textContent).join(''))}${await pictures(p)}`));
+      return lines.filter(Boolean).join('<br>');
+    }
+    const blocks = [];
+    for (const paragraph of section.documentElement.children) {
+      if (paragraph.localName !== 'p') continue;
+      const tablesHere = elements(paragraph, 'tbl');
+      if (tablesHere.length) {
+        for (const table of tablesHere) {
+          const rows = [];
+          for (const row of elements(table, 'tr')) {
+            const cells = [];
+            for (const cell of elements(row, 'tc')) {
+              const span = elements(cell, 'cellSpan')[0];
+              const col = Math.max(1, Number(span?.getAttribute('colSpan')) || 1);
+              const rowspan = Math.max(1, Number(span?.getAttribute('rowSpan')) || 1);
+              cells.push(`<td colspan="${col}" rowspan="${rowspan}">${await cellHtml(cell)}</td>`);
+            }
+            rows.push(`<tr>${cells.join('')}</tr>`);
+          }
+          blocks.push(`<table><tbody>${rows.join('')}</tbody></table>`);
+        }
+      } else {
+        const content = esc(elements(paragraph, 't').map((t) => t.textContent).join(''));
+        const imgs = await pictures(paragraph);
+        if (content || imgs) blocks.push(blocks.length ? `<p>${content}${imgs}</p>` : `<h3>${content}</h3>${imgs}`);
+      }
+    }
+    $('previewTitle').textContent = title;
+    $('previewContent').innerHTML = `<div class="preview-paper">${blocks.join('')}</div>`;
+    $('hwpxPreview').showModal();
+  }
+  async function downloadHwpx(kind, preview = false) {
     if (!state.rows.length) return;
-    const button = kind === 'report' ? $('reportDownload') : $('detailDownload'); button.disabled = true;
+    const button = $(kind === 'report' ? (preview ? 'reportPreview' : 'reportDownload') : (preview ? 'detailPreview' : 'detailDownload')); button.disabled = true;
     try {
       const isFamily = kind === 'report' && /가족봉사단/.test($('programName').value);
       const file = isFamily ? 'family-report-base.hwpx' : kind === 'report' ? 'report-base.hwpx' : 'detail-base.hwpx';
@@ -904,9 +975,9 @@
       replaceTokens(xml, values);
       zip.file('Contents/section0.xml', new XMLSerializer().serializeToString(xml));
       zip.file('Preview/PrvText.txt', `${year()} ${values.PROGRAM} 운영 ${kind === 'report' ? '사업 추진 결과' : '추진 내역'}`);
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-      const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `${year()}_${values.PROGRAM}_${kind === 'report' ? '추진결과보고서' : '운영추진내역'}.hwpx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-      status(`${kind === 'report' ? '결과보고서' : '추진내역'} 한글 파일을 내려받았습니다.`);
+      const blob = await generateHwpx(zip);
+      if (preview) { await showHwpxPreview(blob, `${year()} ${values.PROGRAM} ${kind === 'report' ? '추진결과보고서' : '운영추진내역'}`); status(`${kind === 'report' ? '결과보고서' : '추진내역'} 미리보기를 열었습니다.`); }
+      else { offerDownload(blob, `${year()}_${values.PROGRAM}_${kind === 'report' ? '추진결과보고서' : '운영추진내역'}.hwpx`); status(`${kind === 'report' ? '결과보고서' : '추진내역'} 한글 파일을 내려받았습니다.`); }
     } catch (error) { status(`한글 파일을 만들지 못했습니다: ${error.message}`, true); }
     finally { button.disabled = false; }
   }

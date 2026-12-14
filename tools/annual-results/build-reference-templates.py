@@ -68,9 +68,10 @@ def write_zip(path, source, section, manifest, preview):
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(
         path, "w", compression=zipfile.ZIP_DEFLATED
     ) as output:
+        output.writestr("mimetype", original.read("mimetype"), compress_type=zipfile.ZIP_STORED)
         for entry in original.infolist():
             name = entry.filename
-            if name.startswith("BinData/") or name in {
+            if name == "mimetype" or name.startswith("BinData/") or name in {
                 "Contents/section0.xml",
                 "Contents/content.hpf",
                 "Preview/PrvText.txt",
